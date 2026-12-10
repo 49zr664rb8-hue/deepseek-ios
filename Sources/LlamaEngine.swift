@@ -151,7 +151,7 @@ final class LlamaEngine {
             let prompt = self.buildPrompt(history: history, system: options.systemPrompt,
                                           withImage: image != nil)
 
-            var nPast: Int32 = 0
+            var nPast: llama_pos = 0
 
             if let img = image, let mctx = self.mtmd, self.isVisionReady {
                 do {
@@ -176,13 +176,14 @@ final class LlamaEngine {
                 }
 
                 self.lastPromptTokens = input.count
-                if !self.decode(tokens: input, ctx: ctx) {
+                if !self.decode(tokens: input, ctx: ctx, startPos: &nPast) {
                     // 兜底：只带最后一句再试一次，排除历史太长的可能
                     if let mem = llama_get_memory(ctx) { llama_memory_clear(mem, true) }
+                    nPast = 0
                     let minimal = self.buildPrompt(history: Array(history.suffix(1)),
                                                    system: "", withImage: false)
                     let retry = Array(self.tokenize(minimal, addSpecial: true).suffix(max(64, budget / 2)))
-                    if !retry.isEmpty, self.decode(tokens: retry, ctx: ctx) {
+                    if !retry.isEmpty, self.decode(tokens: retry, ctx: ctx, startPos: &nPast) {
                         self.lastPromptTokens = retry.count
                     } else {
                         let mb = Double(self.loadedModelSize) / 1024 / 1024
@@ -193,7 +194,6 @@ final class LlamaEngine {
                 }
             }
 
-            _ = nPast
             var produced = 0
             var pieceBuf = [CChar](repeating: 0, count: 256)
             var utf8 = UTF8Stream()
@@ -210,7 +210,7 @@ final class LlamaEngine {
                 }
 
                 var next = tok
-                if !self.decode(tokens: [next], ctx: ctx) { break }
+                if !self.decode(tokens: [next], ctx: ctx, startPos: &nPast) { break }
                 _ = next
                 produced += 1
             }
@@ -242,18 +242,39 @@ final class LlamaEngine {
         return Array(tokens[0..<Int(n)])
     }
 
+    /// 用 v1.1.1 的新接口：显式位置 + llama_process
     @discardableResult
-    private func decode(tokens: [llama_token], ctx: OpaquePointer) -> Bool {
+    private func decode(tokens: [llama_token], ctx: OpaquePointer, startPos: inout llama_pos) -> Bool {
         guard !tokens.isEmpty else { return true }
         let step = max(1, Int(nBatch))
         var i = 0
+
         while i < tokens.count {
             let end = min(i + step, tokens.count)
-            var slice = Array(tokens[i..<end])
-            let batch = llama_batch_get_one(&slice, Int32(slice.count))
-            let rc = llama_decode(ctx, batch)
+            guard let batch = llama_batch_ext_init(ctx) else {
+                lastDecodeRC = -99
+                return false
+            }
+            defer { llama_batch_ext_free(batch) }
+
+            for (offset, tok) in tokens[i..<end].enumerated() {
+                let idx = llama_batch_ext_add_token(batch, 0, tok)
+                if idx < 0 {
+                    lastDecodeRC = idx
+                    return false
+                }
+                var pos = startPos + llama_pos(offset)
+                _ = llama_batch_ext_set_pos(batch, idx, &pos)
+            }
+
+            // 只需要最后一个 token 的 logits
+            _ = llama_batch_ext_set_output_logits(batch, Int32(end - i - 1), true)
+
+            let rc = llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch)
             lastDecodeRC = rc
             if rc != 0 { return false }
+
+            startPos += llama_pos(end - i)
             i = end
         }
         return true
@@ -297,7 +318,7 @@ final class LlamaEngine {
     }
 
     /// 走 mtmd：把图片编码进上下文，返回新的 n_past
-    private func evalVision(mctx: OpaquePointer, ctx: OpaquePointer, prompt: String, image: UIImage) throws -> Int32 {
+    private func evalVision(mctx: OpaquePointer, ctx: OpaquePointer, prompt: String, image: UIImage) throws -> llama_pos {
         guard let (w, h, rgb) = Self.rgbBytes(from: image) else {
             throw EngineError.image
         }
@@ -336,7 +357,7 @@ final class LlamaEngine {
         var newNPast: llama_pos = 0
         let ev = mtmd_helper_eval_chunks(mctx, ctx, chunks, 0, 0, nBatch, true, &newNPast)
         if ev != 0 { throw EngineError.decode }
-        return newNPast
+        return llama_pos(newNPast)
     }
 
     /// UIImage → RGB24（不带 alpha）
