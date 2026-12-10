@@ -125,6 +125,11 @@ final class LlamaEngine {
                                             topP: options.topP,
                                             topK: options.topK)
 
+            // 每轮都要清掉上一轮的 KV，否则几轮之后上下文就满了
+            if let mem = llama_get_memory(ctx) {
+                llama_memory_clear(mem, true)
+            }
+
             let prompt = self.buildPrompt(history: history, system: options.systemPrompt,
                                           withImage: image != nil)
 
@@ -206,9 +211,16 @@ final class LlamaEngine {
 
     private func decode(tokens: [llama_token], ctx: OpaquePointer) -> Bool {
         guard !tokens.isEmpty else { return true }
-        var buf = tokens
-        let batch = llama_batch_get_one(&buf, Int32(buf.count))
-        return llama_decode(ctx, batch) == 0
+        let step = max(1, Int(nBatch))
+        var i = 0
+        while i < tokens.count {
+            let end = min(i + step, tokens.count)
+            var slice = Array(tokens[i..<end])
+            let batch = llama_batch_get_one(&slice, Int32(slice.count))
+            if llama_decode(ctx, batch) != 0 { return false }
+            i = end
+        }
+        return true
     }
 
     /// 用模型自带的 chat template 拼 prompt
