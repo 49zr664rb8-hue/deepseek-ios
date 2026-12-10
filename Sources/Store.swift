@@ -76,8 +76,10 @@ final class Store: ObservableObject {
     }
 
     func isReady(_ spec: ModelSpec) -> Bool {
-        guard modelURL(for: spec) != nil else { return false }
-        if spec.supportsVision { return mmprojURL(for: spec) != nil }
+        guard let main = modelURL(for: spec), isValidModelFile(main) else { return false }
+        if spec.supportsVision {
+            guard let mm = mmprojURL(for: spec), isValidModelFile(mm) else { return false }
+        }
         return true
     }
 
@@ -148,8 +150,11 @@ final class Store: ObservableObject {
         let dest = modelsDir.appendingPathComponent(name)
 
         if fm.fileExists(atPath: dest.path) {
-            downloadSequential(urls: urls, index: index + 1, specID: specID, total: total)
-            return
+            if isValidModelFile(dest) {
+                downloadSequential(urls: urls, index: index + 1, specID: specID, total: total)
+                return
+            }
+            try? fm.removeItem(at: dest)   // 之前下坏了，删掉重来
         }
 
         downloadFrom(candidates: Self.candidates(for: urls[index]),
@@ -211,7 +216,7 @@ final class Store: ObservableObject {
     }
 
     /// 下完先验一下：文件头必须是 GGUF，体积也得像样
-    private func isValidModelFile(_ url: URL) -> Bool {
+    func isValidModelFile(_ url: URL) -> Bool {
         guard let fh = try? FileHandle(forReadingFrom: url) else { return false }
         defer { try? fh.close() }
         let head = fh.readData(ofLength: 4)
