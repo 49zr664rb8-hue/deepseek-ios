@@ -14,6 +14,10 @@ final class LlamaEngine {
 
     private var loadedKey: String = ""
     private var nCtx: Int32 = 4096
+    private(set) var actualNCtx: Int32 = 0
+    private(set) var vocabSize: Int32 = 0
+    private(set) var lastDecodeRC: Int32 = 0
+    private(set) var lastPromptTokens: Int = 0
     private var nBatch: Int32 = 512
     private var isVisionReady = false
 
@@ -58,6 +62,8 @@ final class LlamaEngine {
             throw EngineError.loadContext
         }
         ctx = c
+        actualNCtx = Int32(llama_n_ctx(c))
+        if let v = vocab { vocabSize = llama_vocab_n_tokens(v) }
 
         // 视觉投影
         if let mm = mmprojPath, FileManager.default.fileExists(atPath: mm) {
@@ -154,8 +160,10 @@ final class LlamaEngine {
                 if input.count > budget {
                     input = Array(input.suffix(max(64, budget)))
                 }
+                self.lastPromptTokens = input.count
                 if !self.decode(tokens: input, ctx: ctx) {
-                    onDone(.failure(EngineError.decode))
+                    let msg = "推理出错\nrc=\(self.lastDecodeRC)\ntokens=\(input.count)\nn_ctx=\(self.actualNCtx)\nn_batch=\(self.nBatch)"
+                    onDone(.failure(EngineError.detail(msg)))
                     return
                 }
             }
@@ -209,6 +217,7 @@ final class LlamaEngine {
         return Array(tokens[0..<Int(n)])
     }
 
+    @discardableResult
     private func decode(tokens: [llama_token], ctx: OpaquePointer) -> Bool {
         guard !tokens.isEmpty else { return true }
         let step = max(1, Int(nBatch))
@@ -217,7 +226,9 @@ final class LlamaEngine {
             let end = min(i + step, tokens.count)
             var slice = Array(tokens[i..<end])
             let batch = llama_batch_get_one(&slice, Int32(slice.count))
-            if llama_decode(ctx, batch) != 0 { return false }
+            let rc = llama_decode(ctx, batch)
+            lastDecodeRC = rc
+            if rc != 0 { return false }
             i = end
         }
         return true
@@ -363,6 +374,7 @@ final class LlamaEngine {
 
     enum EngineError: LocalizedError {
         case loadModel, loadContext, notLoaded, tokenize, decode, image
+        case detail(String)
 
         var errorDescription: String? {
             switch self {
@@ -372,6 +384,7 @@ final class LlamaEngine {
             case .tokenize: return "文本分词失败"
             case .decode: return "推理出错"
             case .image: return "图片处理失败"
+            case .detail(let m): return m
             }
         }
     }
