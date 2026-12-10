@@ -167,17 +167,29 @@ final class LlamaEngine {
                     return
                 }
                 // 超长就砍掉前面（保留最近的对话）
+                // 注意：要用「实际」上下文长度，不是请求的
+                let realCtx = Int(self.actualNCtx > 0 ? self.actualNCtx : self.nCtx)
                 var input = tokens
-                let budget = Int(self.nCtx) - options.maxTokens - 8
+                let budget = max(64, realCtx - options.maxTokens - 8)
                 if input.count > budget {
-                    input = Array(input.suffix(max(64, budget)))
+                    input = Array(input.suffix(budget))
                 }
+
                 self.lastPromptTokens = input.count
                 if !self.decode(tokens: input, ctx: ctx) {
-                    let mb = Double(self.loadedModelSize) / 1024 / 1024
-                    let msg = "推理出错\nrc=\(self.lastDecodeRC)\ntokens=\(input.count)\nn_ctx=\(self.actualNCtx)\nn_batch=\(self.nBatch)\nmodel=\(self.loadedModelName)\nsize=\(String(format: "%.0f", mb)) MB"
-                    onDone(.failure(EngineError.detail(msg)))
-                    return
+                    // 兜底：只带最后一句再试一次，排除历史太长的可能
+                    if let mem = llama_get_memory(ctx) { llama_memory_clear(mem, true) }
+                    let minimal = self.buildPrompt(history: Array(history.suffix(1)),
+                                                   system: "", withImage: false)
+                    let retry = Array(self.tokenize(minimal, addSpecial: true).suffix(max(64, budget / 2)))
+                    if !retry.isEmpty, self.decode(tokens: retry, ctx: ctx) {
+                        self.lastPromptTokens = retry.count
+                    } else {
+                        let mb = Double(self.loadedModelSize) / 1024 / 1024
+                        let msg = "推理出错\nrc=\(self.lastDecodeRC)\ntokens=\(input.count)\nn_ctx=\(self.actualNCtx)\nn_batch=\(self.nBatch)\nmodel=\(self.loadedModelName)\nsize=\(String(format: "%.0f", mb)) MB"
+                        onDone(.failure(EngineError.detail(msg)))
+                        return
+                    }
                 }
             }
 
