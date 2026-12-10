@@ -1,0 +1,77 @@
+name: build-ios
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  LLAMA_TAG: v1.1.1
+
+jobs:
+  # 第一步：把 llama.cpp 编成 iOS 用的 xcframework（带 mtmd 多模态）
+  framework:
+    runs-on: macos-15
+    steps:
+      - name: 构建 llama.xcframework
+        run: |
+          set -e
+          git clone --depth 1 --branch "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp
+          cd llama.cpp
+          chmod +x build-xcframework.sh
+          ./build-xcframework.sh ios-device
+
+      - name: 上传 framework
+        uses: actions/upload-artifact@v4
+        with:
+          name: llama-framework
+          path: llama.cpp/build-apple
+
+  # 第二步：编译 App，打成未签名 ipa
+  app:
+    needs: framework
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 取回 framework
+        uses: actions/download-artifact@v4
+        with:
+          name: llama-framework
+          path: Frameworks
+
+      - name: 装 xcodegen
+        run: brew install xcodegen
+
+      - name: 生成工程
+        run: |
+          ls -d Frameworks/llama.xcframework
+          xcodegen generate
+
+      - name: 编译
+        run: |
+          set -e
+          xcodebuild \
+            -project deepseek.xcodeproj \
+            -scheme deepseek \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      - name: 打包 ipa
+        run: |
+          set -e
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/DeepSeek.app Payload/
+          zip -qry DeepSeek-unsigned.ipa Payload
+          ls -lh DeepSeek-unsigned.ipa
+
+      - name: 上传 ipa
+        uses: actions/upload-artifact@v4
+        with:
+          name: deepseek-ipa
+          path: DeepSeek-unsigned.ipa
