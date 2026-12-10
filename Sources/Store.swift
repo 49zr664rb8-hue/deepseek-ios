@@ -6,8 +6,8 @@ import Combine
 @MainActor
 final class Store: ObservableObject {
 
-    @Published var sessions: [ChatSession] = []
-    @Published var currentID: UUID?
+    static let shared = Store()
+
     @Published var settings = AppSettings.default
     @Published var downloadProgress: [String: Double] = [:]
     @Published var downloading: Set<String> = []
@@ -17,10 +17,8 @@ final class Store: ObservableObject {
     private let engine = LlamaEngine.shared
     private let fm = FileManager.default
     private var bag = Set<AnyCancellable>()
-    private var currentRaw = ""
-    private var streamTaskID: UUID?
 
-    // MARK: - 路径
+    // MARK: - 目录
 
     var supportDir: URL {
         let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -39,169 +37,14 @@ final class Store: ObservableObject {
         return d
     }
 
-    private var sessionsFile: URL { supportDir.appendingPathComponent("sessions.json") }
     private var settingsFile: URL { supportDir.appendingPathComponent("settings.json") }
 
     init() {
         loadSettings()
-        loadSessions()
-        if sessions.isEmpty { newSession() }
-        currentID = sessions.first?.id
     }
 
-    // MARK: - 会话
+    // MARK: - 模型列表
 
-    var current: ChatSession? {
-        guard let id = currentID else { return nil }
-        return sessions.first { $0.id == id }
-    }
-
-    var currentIndex: Int? {
-        guard let id = currentID else { return nil }
-        return sessions.firstIndex { $0.id == id }
-    }
-
-    func newSession() {
-        let s = ChatSession()
-        sessions.insert(s, at: 0)
-        currentID = s.id
-        saveSessions()
-    }
-
-    func select(_ s: ChatSession) {
-        currentID = s.id
-    }
-
-    func delete(_ s: ChatSession) {
-        sessions.removeAll { $0.id == s.id }
-        if currentID == s.id { currentID = sessions.first?.id }
-        if sessions.isEmpty { newSession() }
-        saveSessions()
-    }
-
-    func clearCurrent() {
-        guard let i = currentIndex else { return }
-        sessions[i].messages.removeAll()
-        sessions[i].title = "新对话"
-        saveSessions()
-    }
-
-    // MARK: - 发送
-
-    func send(_ text: String, image: UIImage?) {
-        guard let idx = currentIndex else { return }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty || image != nil else { return }
-
-        let userMsg = ChatMessage(role: .user, text: trimmed,
-                                  image: image?.jpegData(compressionQuality: 0.75))
-        sessions[idx].messages.append(userMsg)
-
-        var assistant = ChatMessage(role: .assistant, isStreaming: true)
-        let assistantID = assistant.id
-        sessions[idx].messages.append(assistant)
-
-        if sessions[idx].title == "新对话" {
-            sessions[idx].title = String(trimmed.prefix(16))
-        }
-        sessions[idx].updatedAt = Date()
-        currentRaw = ""
-        saveSessions()
-
-        let spec = selectedSpec
-        guard let modelURL = modelURL(for: spec) else {
-            updateMessage(assistantID) { m in
-                m.isStreaming = false
-                m.error = "模型还没下载好，先去设置里下载"
-            }
-            return
-        }
-        if !tryLoadIfNeeded(spec: spec, modelURL: modelURL) {
-            updateMessage(assistantID) { m in
-                m.isStreaming = false
-                m.error = engineError ?? "模型加载失败"
-            }
-            return
-        }
-
-        // 组装历史（不含刚插入的占位助手消息）
-        var history: [(String, String)] = []
-        for m in sessions[idx].messages.dropLast() {
-            if m.role == .user {
-                history.append(("user", m.text.isEmpty ? "（图片）" : m.text))
-            } else if !m.text.isEmpty {
-                history.append(("assistant", m.text))
-            }
-        }
-
-        var opts = LlamaEngine.GenOptions()
-        opts.temperature = settings.temperature
-        opts.topP = settings.topP
-        opts.topK = settings.topK
-        opts.maxTokens = 768
-        opts.systemPrompt = settings.systemPrompt
-
-        streamTaskID = assistantID
-
-        engine.generate(history: history, image: image, options: opts) { [weak self] delta in
-            Task { @MainActor in
-                self?.applyDelta(delta, to: assistantID)
-            }
-        } onDone: { [weak self] result in
-            Task { @MainActor in
-                guard let self else { return }
-                self.finishMessage(assistantID, error: result.failureMessage)
-            }
-        }
-    }
-
-    func stop() {
-        engine.cancel()
-    }
-
-    private func applyDelta(_ delta: String, to id: UUID) {
-        currentRaw += delta
-        let parsed = Self.parseThinking(currentRaw)
-        updateMessage(id) { m in
-            m.thinking = self.settings.showThinking ? parsed.thinking : ""
-            m.text = parsed.text
-        }
-    }
-
-    private func finishMessage(_ id: UUID, error: String?) {
-        updateMessage(id) { m in
-            m.isStreaming = false
-            m.error = error
-        }
-        if let i = currentIndex {
-            sessions[i].updatedAt = Date()
-        }
-        saveSessions()
-    }
-
-    private func updateMessage(_ id: UUID, _ body: (inout ChatMessage) -> Void) {
-        guard let si = currentIndex,
-              let mi = sessions[si].messages.firstIndex(where: { $0.id == id }) else { return }
-        body(&sessions[si].messages[mi])
-    }
-
-    /// 把  thinking...<｜end▁of▁thinking｜> 拆出来
-    static func parseThinking(_ raw: String) -> (thinking: String, text: String) {
-        guard let start = raw.range(of: " thinking") else {
-            return ("", raw)
-        }
-        let afterStart = raw[start.upperBound...]
-        if let end = afterStart.range(of: "<｜end▁of▁thinking｜>") {
-            let think = String(afterStart[..<end.lowerBound])
-            let rest = String(afterStart[end.upperBound...])
-            return (think.trimmingCharacters(in: .whitespacesAndNewlines), rest)
-        }
-        return (String(afterStart), "")
-    }
-
-    // MARK: - 模型
-
-    /// 内置两个 + 用户自定义（填了地址才出现）
     var allSpecs: [ModelSpec] {
         var list = ModelSpec.builtins
         if !settings.customGGUF.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -222,16 +65,6 @@ final class Store: ObservableObject {
         allSpecs.first(where: { $0.id == settings.selectedModelID }) ?? ModelSpec.builtins[0]
     }
 
-    /// 重新生成最后一条回复
-    func regenerate() {
-        guard let idx = currentIndex else { return }
-        guard let lastUser = sessions[idx].messages.lastIndex(where: { $0.role == .user }) else { return }
-        let msg = sessions[idx].messages[lastUser]
-        let img = msg.image.flatMap { UIImage(data: $0) }
-        sessions[idx].messages.removeSubrange(lastUser...)
-        send(msg.text, image: img)
-    }
-
     func modelURL(for spec: ModelSpec) -> URL? {
         let url = modelsDir.appendingPathComponent(spec.fileName)
         return fm.fileExists(atPath: url.path) ? url : nil
@@ -249,7 +82,8 @@ final class Store: ObservableObject {
         return true
     }
 
-    /// 确保当前模型已经加载进内存
+    // MARK: - 加载
+
     @discardableResult
     func tryLoadIfNeeded(spec: ModelSpec, modelURL: URL) -> Bool {
         if engine.isLoaded && loadedModelID == spec.id { return true }
@@ -270,9 +104,11 @@ final class Store: ObservableObject {
     func loadSelectedModel() {
         let spec = selectedSpec
         guard let url = modelURL(for: spec) else { return }
-        Task.detached(priority: .userInitiated) {
-            let ok = await MainActor.run { self.tryLoadIfNeeded(spec: spec, modelURL: url) }
-            if ok { await MainActor.run { self.engineError = nil } }
+        Task.detached(priority: .userInitiated) { [weak self] in
+            guard let self else { return }
+            await MainActor.run {
+                _ = self.tryLoadIfNeeded(spec: spec, modelURL: url)
+            }
         }
     }
 
@@ -320,7 +156,6 @@ final class Store: ObservableObject {
             }
         }
 
-        // 进度
         let observation = task.progress.observe(\.fractionCompleted) { [weak self] p, _ in
             Task { @MainActor in
                 guard let self else { return }
@@ -351,18 +186,6 @@ final class Store: ObservableObject {
 
     // MARK: - 持久化
 
-    private func saveSessions() {
-        if let data = try? JSONEncoder().encode(sessions) {
-            try? data.write(to: sessionsFile)
-        }
-    }
-
-    private func loadSessions() {
-        guard let data = try? Data(contentsOf: sessionsFile),
-              let list = try? JSONDecoder().decode([ChatSession].self, from: data) else { return }
-        sessions = list
-    }
-
     func saveSettings() {
         if let data = try? JSONEncoder().encode(settings) {
             try? data.write(to: settingsFile)
@@ -373,12 +196,5 @@ final class Store: ObservableObject {
         guard let data = try? Data(contentsOf: settingsFile),
               let s = try? JSONDecoder().decode(AppSettings.self, from: data) else { return }
         settings = s
-    }
-}
-
-extension Result where Success == Void {
-    var failureMessage: String? {
-        if case .failure(let e) = self { return e.localizedDescription }
-        return nil
     }
 }

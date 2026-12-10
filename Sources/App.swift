@@ -2,13 +2,12 @@ import SwiftUI
 
 @main
 struct DeepSeekApp: App {
-    @StateObject private var store = Store()
+    @StateObject private var store = Store.shared
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(store)
-                .tint(DS.blue)
                 .preferredColorScheme(.light)
         }
     }
@@ -16,65 +15,148 @@ struct DeepSeekApp: App {
 
 struct RootView: View {
     @EnvironmentObject var store: Store
-    @State private var showSettings = false
-    @State private var showSessions = false
+    @State private var showModels = false
+
+    var body: some View {
+        Group {
+            if store.isReady(store.selectedSpec) {
+                WebChatView(onOpenModels: { showModels = true })
+                    .ignoresSafeArea(.keyboard)
+            } else {
+                SetupView()
+            }
+        }
+        .onAppear {
+            LocalServer.shared.start()
+            if store.isReady(store.selectedSpec) {
+                store.loadSelectedModel()
+            }
+        }
+        .sheet(isPresented: $showModels) {
+            ModelSheet().environmentObject(store)
+        }
+    }
+}
+
+/// 模型管理（从网页里的「模型」入口打开）
+struct ModelSheet: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @State private var showCustom = false
 
     var body: some View {
         ZStack {
             LiquidBackground()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack {
+                        Text("模型")
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(DS.ink)
+                        Spacer()
+                        Button("完成") { dismiss() }
+                            .buttonStyle(GlassButtonStyle())
+                    }
 
-            VStack(spacing: 0) {
-                header
-                ChatView()
+                    ForEach(store.allSpecs) { spec in
+                        card(spec)
+                    }
+
+                    Button {
+                        showCustom = true
+                    } label: {
+                        Text("自定义模型地址")
+                            .font(.system(size: 12))
+                            .foregroundStyle(DS.blue)
+                    }
+
+                    if let err = store.engineError {
+                        Text(err)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Color(hex: 0xD14343))
+                    }
+
+                    Text("当前占用 \(ByteCountFormatter.string(fromByteCount: store.storageUsed(), countStyle: .file))")
+                        .font(.system(size: 11))
+                        .foregroundStyle(DS.ink3)
+                }
+                .padding(20)
             }
         }
-        .sheet(isPresented: $showSettings) {
-            SettingsView().environmentObject(store)
-        }
-        .sheet(isPresented: $showSessions) {
-            SessionListView().environmentObject(store)
+        .sheet(isPresented: $showCustom) {
+            CustomModelSheet().environmentObject(store)
         }
     }
 
-    private var header: some View {
-        HStack(spacing: 10) {
-            Button {
-                showSessions = true
-            } label: {
-                Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(DS.ink2)
-                    .frame(width: 38, height: 38)
-                    .glass(radius: 19)
+    private func card(_ spec: ModelSpec) -> some View {
+        let ready = store.isReady(spec)
+        let busy = store.downloading.contains(spec.id)
+        let progress = store.downloadProgress[spec.id] ?? 0
+        let selected = store.settings.selectedModelID == spec.id
+
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Button {
+                    store.settings.selectedModelID = spec.id
+                    store.saveSettings()
+                    store.loadSelectedModel()
+                    dismiss()
+                } label: {
+                    Image(systemName: selected ? "largecircle.fill.circle" : "circle")
+                        .font(.system(size: 18))
+                        .foregroundStyle(selected ? DS.blue : DS.ink3)
+                }
+                .buttonStyle(.plain)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(spec.name)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(DS.ink)
+                        if spec.supportsVision {
+                            Text("识图")
+                                .font(.system(size: 10, weight: .bold))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Capsule().fill(DS.blue.opacity(0.12)))
+                                .foregroundStyle(DS.blue)
+                        }
+                    }
+                    Text(spec.subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(DS.ink3)
+                }
+                Spacer()
             }
 
-            Spacer(minLength: 0)
-
-            HStack(spacing: 7) {
-                Image("whale")
-                    .resizable()
-                    .scaledToFit()
-                    .frame(height: 20)
-                Text("DeepSeek")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(DS.blue)
-                    .tracking(-0.3)
-            }
-
-            Spacer(minLength: 0)
-
-            Button {
-                showSettings = true
-            } label: {
-                Image(systemName: "slider.horizontal.3")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(DS.ink2)
-                    .frame(width: 38, height: 38)
-                    .glass(radius: 19)
+            if busy {
+                ProgressView(value: progress).tint(DS.blue)
+                Text("\(Int(progress * 100))%")
+                    .font(.system(size: 11))
+                    .foregroundStyle(DS.ink3)
+            } else if ready {
+                HStack {
+                    Label("已下载", systemImage: "checkmark.circle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color(hex: 0x2E9E5B))
+                    Spacer()
+                    Button("删除") { store.deleteModel(spec) }
+                        .font(.system(size: 12))
+                        .foregroundStyle(DS.ink3)
+                }
+            } else {
+                Button {
+                    store.settings.selectedModelID = spec.id
+                    store.saveSettings()
+                    store.download(spec)
+                } label: {
+                    Label("下载", systemImage: "arrow.down.circle")
+                        .font(.system(size: 13, weight: .medium))
+                }
+                .buttonStyle(GlassButtonStyle())
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 4)
-        .padding(.bottom, 8)
+        .padding(14)
+        .glass(radius: 16)
     }
 }
