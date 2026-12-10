@@ -18,6 +18,18 @@ final class LlamaEngine {
     private(set) var vocabSize: Int32 = 0
     private(set) var lastDecodeRC: Int32 = 0
     private(set) var lastPromptTokens: Int = 0
+
+    /// 当前加载的模型文件名和体积（用于诊断文件是否下完整）
+    var loadedModelName: String {
+        guard let first = loadedKey.split(separator: "|").first else { return "-" }
+        return (String(first) as NSString).lastPathComponent
+    }
+
+    var loadedModelSize: Int64 {
+        guard let first = loadedKey.split(separator: "|").first else { return 0 }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: String(first))
+        return (attrs?[.size] as? Int64) ?? 0
+    }
     private var nBatch: Int32 = 512
     private var isVisionReady = false
 
@@ -162,7 +174,8 @@ final class LlamaEngine {
                 }
                 self.lastPromptTokens = input.count
                 if !self.decode(tokens: input, ctx: ctx) {
-                    let msg = "推理出错\nrc=\(self.lastDecodeRC)\ntokens=\(input.count)\nn_ctx=\(self.actualNCtx)\nn_batch=\(self.nBatch)"
+                    let mb = Double(self.loadedModelSize) / 1024 / 1024
+                    let msg = "推理出错\nrc=\(self.lastDecodeRC)\ntokens=\(input.count)\nn_ctx=\(self.actualNCtx)\nn_batch=\(self.nBatch)\nmodel=\(self.loadedModelName)\nsize=\(String(format: "%.0f", mb)) MB"
                     onDone(.failure(EngineError.detail(msg)))
                     return
                 }
