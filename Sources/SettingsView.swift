@@ -3,14 +3,16 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject var store: Store
     @Environment(\.dismiss) private var dismiss
+    @State private var showCustom = false
 
     var body: some View {
         ZStack {
             LiquidBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
+                VStack(alignment: .leading, spacing: 24) {
                     title
                     modelSection
+                    customLink
                     paramSection
                     promptSection
                     storageSection
@@ -20,13 +22,15 @@ struct SettingsView: View {
                 .padding(.bottom, 30)
             }
         }
-        .presentationBackground(.clear)
+        .sheet(isPresented: $showCustom) {
+            CustomProviderSheet().environmentObject(store)
+        }
     }
 
     private var title: some View {
         HStack {
             Text("设置")
-                .font(.system(size: 26, weight: .bold, design: .rounded))
+                .font(.system(size: 24, weight: .bold))
                 .foregroundStyle(DS.ink)
             Spacer()
             Button("完成") { dismiss() }
@@ -40,7 +44,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 10) {
             SectionLabel(text: "模型")
             VStack(spacing: 10) {
-                ForEach(ModelSpec.builtins) { spec in
+                ForEach(store.allSpecs) { spec in
                     modelRow(spec)
                 }
             }
@@ -62,7 +66,7 @@ struct SettingsView: View {
                 } label: {
                     Image(systemName: selected ? "largecircle.fill.circle" : "circle")
                         .font(.system(size: 18))
-                        .foregroundStyle(selected ? DS.blue : DS.inkFaint)
+                        .foregroundStyle(selected ? DS.blue : DS.ink3)
                 }
                 .buttonStyle(.plain)
 
@@ -76,37 +80,38 @@ struct SettingsView: View {
                                 .font(.system(size: 10, weight: .bold))
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
-                                .background(Capsule().fill(DS.cyan.opacity(0.25)))
-                                .foregroundStyle(DS.cyan)
+                                .background(Capsule().fill(DS.blue.opacity(0.12)))
+                                .foregroundStyle(DS.blue)
                         }
                     }
                     Text(spec.subtitle)
                         .font(.system(size: 12))
-                        .foregroundStyle(DS.inkFaint)
-                    Text("约 \(ByteCountFormatter.string(fromByteCount: spec.approxBytes, countStyle: .file))")
-                        .font(.system(size: 11))
-                        .foregroundStyle(DS.inkFaint.opacity(0.8))
+                        .foregroundStyle(DS.ink3)
+                    if spec.approxBytes > 0 {
+                        Text("约 \(ByteCountFormatter.string(fromByteCount: spec.approxBytes, countStyle: .file))")
+                            .font(.system(size: 11))
+                            .foregroundStyle(DS.ink3.opacity(0.8))
+                    }
                 }
                 Spacer()
             }
 
             if busy {
                 VStack(alignment: .leading, spacing: 6) {
-                    ProgressView(value: progress)
-                        .tint(DS.blue)
+                    ProgressView(value: progress).tint(DS.blue)
                     Text("下载中 \(Int(progress * 100))%")
                         .font(.system(size: 11))
-                        .foregroundStyle(DS.inkSoft)
+                        .foregroundStyle(DS.ink3)
                 }
             } else if ready {
                 HStack(spacing: 10) {
                     Label("已下载", systemImage: "checkmark.circle.fill")
                         .font(.system(size: 12))
-                        .foregroundStyle(Color.green.opacity(0.85))
+                        .foregroundStyle(Color(hex: 0x2E9E5B))
                     Spacer()
                     Button("删除") { store.deleteModel(spec) }
                         .font(.system(size: 12))
-                        .foregroundStyle(DS.inkFaint)
+                        .foregroundStyle(DS.ink3)
                 }
             } else {
                 Button {
@@ -121,7 +126,25 @@ struct SettingsView: View {
             }
         }
         .padding(14)
-        .glass(radius: 20)
+        .glass(radius: 16)
+    }
+
+    // 小字入口：仍然可以用自己的服务商
+    private var customLink: some View {
+        Button {
+            showCustom = true
+        } label: {
+            HStack(spacing: 4) {
+                Text("想用自己的模型或供应商？")
+                    .font(.system(size: 12))
+                    .foregroundStyle(DS.ink3)
+                Text("点这里")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(DS.blue)
+            }
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, 4)
     }
 
     // MARK: 参数
@@ -131,15 +154,15 @@ struct SettingsView: View {
             SectionLabel(text: "生成参数")
             VStack(spacing: 16) {
                 slider("温度", value: $store.settings.temperature, range: 0...1.5,
-                       format: String(format: "%.2f", store.settings.temperature))
+                       text: String(format: "%.2f", store.settings.temperature))
 
                 slider("Top P", value: $store.settings.topP, range: 0.1...1.0,
-                       format: String(format: "%.2f", store.settings.topP))
+                       text: String(format: "%.2f", store.settings.topP))
 
                 HStack {
                     Text("上下文长度")
                         .font(.system(size: 14))
-                        .foregroundStyle(DS.inkSoft)
+                        .foregroundStyle(DS.ink2)
                     Spacer()
                     Picker("", selection: $store.settings.contextLength) {
                         Text("2048").tag(2048)
@@ -147,18 +170,18 @@ struct SettingsView: View {
                         Text("8192").tag(8192)
                     }
                     .pickerStyle(.segmented)
-                    .frame(width: 200)
+                    .frame(width: 190)
                 }
 
                 Toggle(isOn: $store.settings.showThinking) {
                     Text("显示思考过程")
                         .font(.system(size: 14))
-                        .foregroundStyle(DS.inkSoft)
+                        .foregroundStyle(DS.ink2)
                 }
                 .tint(DS.blue)
             }
             .padding(16)
-            .glass(radius: 20)
+            .glass(radius: 16)
             .onChange(of: store.settings.temperature) { _, _ in store.saveSettings() }
             .onChange(of: store.settings.topP) { _, _ in store.saveSettings() }
             .onChange(of: store.settings.contextLength) { _, _ in
@@ -169,19 +192,18 @@ struct SettingsView: View {
         }
     }
 
-    private func slider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, format: String) -> some View {
+    private func slider(_ title: String, value: Binding<Double>, range: ClosedRange<Double>, text: String) -> some View {
         VStack(spacing: 6) {
             HStack {
                 Text(title)
                     .font(.system(size: 14))
-                    .foregroundStyle(DS.inkSoft)
+                    .foregroundStyle(DS.ink2)
                 Spacer()
-                Text(format)
+                Text(text)
                     .font(.system(size: 13, weight: .medium, design: .monospaced))
                     .foregroundStyle(DS.ink)
             }
-            Slider(value: value, in: range)
-                .tint(DS.blue)
+            Slider(value: value, in: range).tint(DS.blue)
         }
     }
 
@@ -194,9 +216,9 @@ struct SettingsView: View {
                 .font(.system(size: 14))
                 .foregroundStyle(DS.ink)
                 .scrollContentBackground(.hidden)
-                .frame(height: 110)
+                .frame(height: 100)
                 .padding(10)
-                .glass(radius: 18)
+                .glass(radius: 16)
                 .onChange(of: store.settings.systemPrompt) { _, _ in store.saveSettings() }
         }
     }
@@ -207,12 +229,12 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 10) {
             SectionLabel(text: "存储")
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 3) {
                     Text("模型占用")
-                        .font(.system(size: 14))
-                        .foregroundStyle(DS.inkSoft)
+                        .font(.system(size: 13))
+                        .foregroundStyle(DS.ink3)
                     Text(ByteCountFormatter.string(fromByteCount: store.storageUsed(), countStyle: .file))
-                        .font(.system(size: 18, weight: .semibold, design: .rounded))
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(DS.ink)
                 }
                 Spacer()
@@ -223,7 +245,7 @@ struct SettingsView: View {
                 .buttonStyle(GlassButtonStyle())
             }
             .padding(16)
-            .glass(radius: 20)
+            .glass(radius: 16)
         }
     }
 
@@ -232,11 +254,91 @@ struct SettingsView: View {
             if let err = store.engineError {
                 Text(err)
                     .font(.system(size: 12))
-                    .foregroundStyle(Color(red: 1, green: 0.5, blue: 0.5))
+                    .foregroundStyle(Color(hex: 0xD14343))
             }
             Text("所有推理都在本机完成，不联网、不上传任何内容。")
                 .font(.system(size: 11))
-                .foregroundStyle(DS.inkFaint)
+                .foregroundStyle(DS.ink3)
+        }
+    }
+}
+
+// MARK: - 自定义供应商
+
+struct CustomProviderSheet: View {
+    @EnvironmentObject var store: Store
+    @Environment(\.dismiss) private var dismiss
+    @State private var gguf = ""
+    @State private var mmproj = ""
+
+    var body: some View {
+        ZStack {
+            LiquidBackground()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    HStack {
+                        Text("自定义供应商")
+                            .font(.system(size: 22, weight: .bold))
+                            .foregroundStyle(DS.ink)
+                        Spacer()
+                        Button("关闭") { dismiss() }
+                            .buttonStyle(GlassButtonStyle())
+                    }
+
+                    Text("填 GGUF 直链就能用。带识图的模型再填一个 mmproj 地址。")
+                        .font(.system(size: 12))
+                        .foregroundStyle(DS.ink3)
+
+                    field("模型 GGUF 地址", text: $gguf, placeholder: "https://.../model.gguf")
+                    field("视觉投影 mmproj（可选）", text: $mmproj, placeholder: "https://.../mmproj.gguf")
+
+                    HStack(spacing: 10) {
+                        Button("保存并下载") {
+                            store.settings.customGGUF = gguf.trimmingCharacters(in: .whitespacesAndNewlines)
+                            store.settings.customMMProj = mmproj.trimmingCharacters(in: .whitespacesAndNewlines)
+                            store.settings.selectedModelID = "custom"
+                            store.saveSettings()
+                            if let spec = store.allSpecs.first(where: { $0.id == "custom" }) {
+                                store.download(spec)
+                            }
+                            dismiss()
+                        }
+                        .buttonStyle(GlassButtonStyle(prominent: true))
+                        .disabled(gguf.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+
+                        if !store.settings.customGGUF.isEmpty {
+                            Button("移除自定义") {
+                                store.settings.customGGUF = ""
+                                store.settings.customMMProj = ""
+                                store.settings.selectedModelID = ModelSpec.builtins[0].id
+                                store.saveSettings()
+                                dismiss()
+                            }
+                            .buttonStyle(GlassButtonStyle())
+                        }
+                        Spacer()
+                    }
+                }
+                .padding(20)
+            }
+        }
+        .onAppear {
+            gguf = store.settings.customGGUF
+            mmproj = store.settings.customMMProj
+        }
+    }
+
+    private func field(_ label: String, text: Binding<String>, placeholder: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(label)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(DS.ink2)
+            TextField(placeholder, text: text)
+                .font(.system(size: 13))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(12)
+                .glass(radius: 12)
         }
     }
 }
@@ -250,10 +352,10 @@ struct SessionListView: View {
     var body: some View {
         ZStack {
             LiquidBackground()
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("对话")
-                        .font(.system(size: 26, weight: .bold, design: .rounded))
+                        .font(.system(size: 24, weight: .bold))
                         .foregroundStyle(DS.ink)
                     Spacer()
                     Button {
@@ -266,7 +368,7 @@ struct SessionListView: View {
                     .buttonStyle(GlassButtonStyle())
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 20)
+                .padding(.top, 18)
 
                 ScrollView {
                     VStack(spacing: 8) {
@@ -276,14 +378,14 @@ struct SessionListView: View {
                                 dismiss()
                             } label: {
                                 HStack {
-                                    VStack(alignment: .leading, spacing: 4) {
+                                    VStack(alignment: .leading, spacing: 3) {
                                         Text(s.title)
                                             .font(.system(size: 15, weight: .medium))
                                             .foregroundStyle(DS.ink)
                                             .lineLimit(1)
                                         Text(s.preview)
                                             .font(.system(size: 12))
-                                            .foregroundStyle(DS.inkFaint)
+                                            .foregroundStyle(DS.ink3)
                                             .lineLimit(1)
                                     }
                                     Spacer()
@@ -294,7 +396,7 @@ struct SessionListView: View {
                                     }
                                 }
                                 .padding(14)
-                                .glass(radius: 18)
+                                .glass(radius: 16)
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
@@ -309,6 +411,5 @@ struct SessionListView: View {
                 }
             }
         }
-        .presentationBackground(.clear)
     }
 }

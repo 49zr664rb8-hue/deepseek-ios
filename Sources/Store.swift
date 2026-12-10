@@ -201,11 +201,35 @@ final class Store: ObservableObject {
 
     // MARK: - 模型
 
-    var selectedSpec: ModelSpec {
-        if let s = ModelSpec.builtins.first(where: { $0.id == settings.selectedModelID }) {
-            return s
+    /// 内置两个 + 用户自定义（填了地址才出现）
+    var allSpecs: [ModelSpec] {
+        var list = ModelSpec.builtins
+        if !settings.customGGUF.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            list.append(ModelSpec(
+                id: "custom",
+                name: "自定义模型",
+                subtitle: "你自己填的 GGUF 地址",
+                ggufURL: settings.customGGUF,
+                mmprojURL: settings.customMMProj.isEmpty ? nil : settings.customMMProj,
+                approxBytes: 0,
+                reasoning: true
+            ))
         }
-        return ModelSpec.builtins[0]
+        return list
+    }
+
+    var selectedSpec: ModelSpec {
+        allSpecs.first(where: { $0.id == settings.selectedModelID }) ?? ModelSpec.builtins[0]
+    }
+
+    /// 重新生成最后一条回复
+    func regenerate() {
+        guard let idx = currentIndex else { return }
+        guard let lastUser = sessions[idx].messages.lastIndex(where: { $0.role == .user }) else { return }
+        let msg = sessions[idx].messages[lastUser]
+        let img = msg.image.flatMap { UIImage(data: $0) }
+        sessions[idx].messages.removeSubrange(lastUser...)
+        send(msg.text, image: img)
     }
 
     func modelURL(for spec: ModelSpec) -> URL? {
