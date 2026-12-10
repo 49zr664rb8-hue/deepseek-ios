@@ -64,6 +64,17 @@ final class Store: ObservableObject {
         allSpecs.first(where: { $0.id == settings.selectedModelID }) ?? ModelSpec.builtins[0]
     }
 
+    /// 第一个已经下载好的模型
+    var readySpec: ModelSpec? {
+        allSpecs.first { isReady($0) }
+    }
+
+    /// 实际在用的模型：选中的没下好，就退回到已经下好的那个
+    var activeSpec: ModelSpec {
+        if isReady(selectedSpec) { return selectedSpec }
+        return readySpec ?? selectedSpec
+    }
+
     func modelURL(for spec: ModelSpec) -> URL? {
         let url = modelsDir.appendingPathComponent(spec.fileName)
         return fm.fileExists(atPath: url.path) ? url : nil
@@ -103,7 +114,7 @@ final class Store: ObservableObject {
     }
 
     func loadSelectedModel() {
-        let spec = selectedSpec
+        let spec = activeSpec
         guard let url = modelURL(for: spec) else { return }
         Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }

@@ -26,7 +26,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            if store.isReady(store.selectedSpec) {
+            if store.isReady(store.activeSpec) {
                 WebChatView(onOpenModels: { showModels = true }, loadError: $loadError)
                     .id(reloadToken)
                     .ignoresSafeArea(.keyboard)
@@ -40,7 +40,7 @@ struct RootView: View {
         }
         .onAppear {
             LocalServer.shared.start()
-            if store.isReady(store.selectedSpec) {
+            if store.isReady(store.activeSpec) {
                 store.loadSelectedModel()
             }
         }
@@ -135,15 +135,20 @@ struct ModelSheet: View {
         let ready = store.isReady(spec)
         let busy = store.downloading.contains(spec.id)
         let progress = store.downloadProgress[spec.id] ?? 0
-        let selected = store.settings.selectedModelID == spec.id
+        let selected = store.activeSpec.id == spec.id
 
         return VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
                 Button {
-                    store.settings.selectedModelID = spec.id
-                    store.saveSettings()
-                    store.loadSelectedModel()
-                    dismiss()
+                    if ready {
+                        store.settings.selectedModelID = spec.id
+                        store.saveSettings()
+                        store.loadSelectedModel()
+                        dismiss()
+                    } else {
+                        // 没下好就别切过去，直接开始下载
+                        store.download(spec)
+                    }
                 } label: {
                     Image(systemName: selected ? "largecircle.fill.circle" : "circle")
                         .font(.system(size: 18))

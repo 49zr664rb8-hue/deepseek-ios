@@ -170,6 +170,12 @@
     [].slice.call(document.querySelectorAll('[aria-label="智能搜索"],[aria-label="联网搜索"]')).forEach(function (el) {
       el.style.display = 'none';
     });
+
+    // 语音输入会请求麦克风，WKWebView 里没有实现，直接去掉
+    // 朗读依赖 speechSynthesis，iOS 上没声音，也去掉
+    [].slice.call(document.querySelectorAll('[aria-label="语音输入"],[aria-label="朗读"],[aria-label="语音"]')).forEach(function (el) {
+      el.style.display = 'none';
+    });
   }
 
   function start() {

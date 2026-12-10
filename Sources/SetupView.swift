@@ -89,8 +89,19 @@ struct SetupView: View {
                 }
                 Spacer()
                 if ready {
-                    Image(systemName: "checkmark.circle.fill")
-                        .foregroundStyle(Color(hex: 0x2E9E5B))
+                    Button {
+                        store.settings.selectedModelID = spec.id
+                        store.saveSettings()
+                        store.loadSelectedModel()
+                    } label: {
+                        Text("进入")
+                            .font(.system(size: 12, weight: .medium))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 5)
+                            .background(Capsule().fill(DS.blue.opacity(0.12)))
+                            .foregroundStyle(DS.blue)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
 

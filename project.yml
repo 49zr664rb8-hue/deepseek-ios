@@ -36,6 +36,8 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         NSPhotoLibraryUsageDescription: 选择一张图片让模型识别
+        NSMicrophoneUsageDescription: 语音输入（本地模式暂不支持）
+        NSSpeechRecognitionUsageDescription: 语音识别（本地模式暂不支持）
         NSCameraUsageDescription: 拍一张照片让模型识别
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

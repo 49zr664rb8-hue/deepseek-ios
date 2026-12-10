@@ -324,7 +324,7 @@ final class LocalServer {
             return
         }
 
-        let spec = Store.shared.selectedSpec
+        let spec = Store.shared.activeSpec
         guard let modelURL = Store.shared.modelURL(for: spec),
               Store.shared.tryLoadIfNeeded(spec: spec, modelURL: modelURL) else {
             sendSSEError(conn, Store.shared.engineError ?? "模型还没准备好")
