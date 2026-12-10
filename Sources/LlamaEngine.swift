@@ -10,7 +10,7 @@ final class LlamaEngine {
     private var ctx: OpaquePointer?
     private var mtmd: OpaquePointer?
     private var vocab: OpaquePointer?
-    private var sampler: OpaquePointer?
+    private var sampler: UnsafeMutablePointer<llama_sampler>?
 
     private var loadedKey: String = ""
     private var nCtx: Int32 = 4096
@@ -35,7 +35,7 @@ final class LlamaEngine {
         unload()
 
         var mparams = llama_model_default_params()
-        mparams.use_mmap = true
+        mparams.load_mode = LLAMA_LOAD_MODE_MMAP
 
         guard let m = llama_model_load_from_file(modelPath, mparams) else {
             throw EngineError.loadModel
@@ -85,7 +85,7 @@ final class LlamaEngine {
         loadedKey = ""
     }
 
-    private func makeSampler(temperature: Double, topP: Double, topK: Int) -> OpaquePointer? {
+    private func makeSampler(temperature: Double, topP: Double, topK: Int) -> UnsafeMutablePointer<llama_sampler>? {
         let chain = llama_sampler_chain_init(llama_sampler_chain_default_params())
         guard let chain else { return nil }
         llama_sampler_chain_add(chain, llama_sampler_init_top_k(Int32(max(1, topK))))
