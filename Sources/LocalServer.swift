@@ -352,7 +352,7 @@ final class LocalServer {
         ])
 
         // 流式状态机：先判断有没有  thinking，再决定开哪个 block
-        let state = StreamState(conn: conn)
+        let state = StreamState(conn: conn, withThinking: withThinking)
         state.begin()
 
         LlamaEngine.shared.generate(history: history, image: image, options: opts) { delta in
@@ -391,11 +391,15 @@ final class LocalServer {
         private var buffer = ""
         private var state = 0          // 0 未定 / 1 thinking / 2 text
         private var idx = 0
+        private let withThinking: Bool
         private var thinkingOpen = false
         private var textOpen = false
         private var total = 0
 
-        init(conn: NWConnection) { self.conn = conn }
+        init(conn: NWConnection, withThinking: Bool = true) {
+            self.conn = conn
+            self.withThinking = withThinking
+        }
 
         func begin() {}
 
@@ -453,14 +457,31 @@ final class LocalServer {
             if state == 0 {
                 if buffer.hasPrefix(" thinking") {
                     buffer.removeFirst(7)
-                    state = 1
-                    openThinking()
+                    if withThinking {
+                        state = 1
+                        openThinking()
+                    } else {
+                        state = 3   // 关掉思考：整段丢掉
+                    }
                 } else if " thinking".hasPrefix(buffer) && buffer.count < 7 {
                     return   // 可能还是标签的前半截，再等等
                 } else {
                     state = 2
                     openText()
                 }
+            }
+
+            if state == 3 {
+                if let r = buffer.range(of: "<｜end▁of▁thinking｜>") {
+                    buffer = String(buffer[r.upperBound...])
+                    state = 2
+                    openText()
+                    emitText(buffer)
+                    buffer = ""
+                } else {
+                    buffer = ""
+                }
+                return
             }
 
             if state == 1 {
@@ -487,7 +508,11 @@ final class LocalServer {
                 state = 2
                 openText()
             }
-            if state == 1 {
+            if state == 3 {
+                buffer = ""
+                state = 2
+                openText()
+            } else if state == 1 {
                 emitThinking(buffer)
                 buffer = ""
                 closeThinking()
