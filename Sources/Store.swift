@@ -172,16 +172,28 @@ final class Store: ObservableObject {
 
         let task = URLSession.shared.downloadTask(with: url) { [weak self] tmp, _, err in
             guard let self else { return }
+
+            var ok = false
+            var reason = "网络错误"
+
             if let tmp, err == nil {
                 try? self.fm.moveItem(at: tmp, to: dest)
+                ok = self.isValidModelFile(dest)
+                if !ok {
+                    try? self.fm.removeItem(at: dest)
+                    reason = "文件不完整或不是 GGUF"
+                }
+            } else if let ns = err as NSError? {
+                reason = "错误码 \(ns.code)"
+            }
+
+            if ok {
                 Task { @MainActor in
                     self.downloadSequential(urls: urls, index: index + 1, specID: specID, total: total)
                 }
             } else {
-                let ns = err as NSError?
-                let reason = ns.map { "\($0.code)" } ?? "?"
                 Task { @MainActor in
-                    self.engineError = "地址 \(attempt + 1) 失败（错误码 \(reason)），换下一个"
+                    self.engineError = "地址 \(attempt + 1) 失败（\(reason)），换下一个"
                 }
                 self.downloadFrom(candidates: candidates, attempt: attempt + 1, dest: dest,
                                   specID: specID, index: index, total: total, urls: urls)
@@ -196,6 +208,18 @@ final class Store: ObservableObject {
         }
         bag.insert(AnyCancellable { observation.invalidate() })
         task.resume()
+    }
+
+    /// 下完先验一下：文件头必须是 GGUF，体积也得像样
+    private func isValidModelFile(_ url: URL) -> Bool {
+        guard let fh = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { try? fh.close() }
+        let head = fh.readData(ofLength: 4)
+        let attrs = try? fm.attributesOfItem(atPath: url.path)
+        let size = (attrs?[.size] as? Int64) ?? 0
+        return head.count == 4
+            && String(data: head, encoding: .ascii) == "GGUF"
+            && size > 1_000_000
     }
 
     func deleteModel(_ spec: ModelSpec) {

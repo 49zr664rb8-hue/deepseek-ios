@@ -158,6 +158,7 @@ final class LlamaEngine {
             _ = nPast
             var produced = 0
             var pieceBuf = [CChar](repeating: 0, count: 256)
+            var utf8 = UTF8Stream()
 
             while produced < options.maxTokens && !self.cancelled {
                 guard let smp = self.sampler else { break }
@@ -166,8 +167,8 @@ final class LlamaEngine {
 
                 let n = llama_token_to_piece(vocab, tok, &pieceBuf, Int32(pieceBuf.count), 0, true)
                 if n > 0 {
-                    let s = String(decoding: pieceBuf[0..<Int(n)].map { UInt8(bitPattern: $0) }, as: UTF8.self)
-                    if !s.isEmpty { onDelta(s) }
+                    let bytes = pieceBuf[0..<Int(n)].map { UInt8(bitPattern: $0) }
+                    if let s = utf8.push(bytes) { onDelta(s) }
                 }
 
                 var next = tok
@@ -176,6 +177,7 @@ final class LlamaEngine {
                 produced += 1
             }
 
+            if let tail = utf8.flush() { onDelta(tail) }
             onDone(.success(()))
         }
     }
@@ -306,6 +308,45 @@ final class LlamaEngine {
         context.interpolationQuality = .high
         context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
         return (w, h, data)
+    }
+
+    /// 增量 UTF-8 解码：一个汉字可能跨 token，半个字先缓存住
+    struct UTF8Stream {
+        private var pending: [UInt8] = []
+
+        mutating func push(_ bytes: [UInt8]) -> String? {
+            pending.append(contentsOf: bytes)
+            var cut = pending.count
+            var i = pending.count - 1
+            var back = 0
+            while i >= 0 && back < 4 {
+                let b = pending[i]
+                if b & 0xC0 == 0x80 {          // 续字节
+                    i -= 1
+                    back += 1
+                    continue
+                }
+                let need: Int
+                if b & 0x80 == 0 { need = 1 }
+                else if b & 0xE0 == 0xC0 { need = 2 }
+                else if b & 0xF0 == 0xE0 { need = 3 }
+                else if b & 0xF8 == 0xF0 { need = 4 }
+                else { need = 1 }
+                if pending.count - i < need { cut = i }   // 这个字还没收全
+                break
+            }
+            guard cut > 0 else { return nil }
+            let slice = Array(pending[0..<cut])
+            pending.removeFirst(cut)
+            return String(bytes: slice, encoding: .utf8)
+        }
+
+        mutating func flush() -> String? {
+            guard !pending.isEmpty else { return nil }
+            let s = String(bytes: pending, encoding: .utf8)
+            pending.removeAll()
+            return s
+        }
     }
 
     enum EngineError: LocalizedError {
