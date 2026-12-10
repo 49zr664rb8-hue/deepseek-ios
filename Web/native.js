@@ -166,6 +166,7 @@
     hideProviderBlock();
     renderModels(false);
 
+    // 本地模式没有联网能力，搜索开关去掉
     [].slice.call(document.querySelectorAll('[aria-label="智能搜索"],[aria-label="联网搜索"]')).forEach(function (el) {
       el.style.display = 'none';
     });
