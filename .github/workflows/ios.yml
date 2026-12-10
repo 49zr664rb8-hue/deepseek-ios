@@ -9,25 +9,35 @@ env:
   LLAMA_TAG: v1.1.1
 
 jobs:
-  # 第一步：把 llama.cpp 编成 iOS 用的 xcframework（带 mtmd 多模态）
   framework:
     runs-on: macos-15
     steps:
+      - name: 取 llama.cpp
+        run: git clone --depth 1 --branch "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp
+
+      - name: 缓存 framework
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: build-apple
+          key: llama-fw-${{ env.LLAMA_TAG }}
+
       - name: 构建 llama.xcframework
+        if: steps.cache.outputs.cache-hit != 'true'
         run: |
           set -e
-          git clone --depth 1 --branch "$LLAMA_TAG" https://github.com/ggml-org/llama.cpp
           cd llama.cpp
           chmod +x build-xcframework.sh
           ./build-xcframework.sh ios-device
+          cd ..
+          cp -R llama.cpp/build-apple ./build-apple
 
       - name: 上传 framework
         uses: actions/upload-artifact@v4
         with:
           name: llama-framework
-          path: llama.cpp/build-apple
+          path: build-apple
 
-  # 第二步：编译 App，打成未签名 ipa
   app:
     needs: framework
     runs-on: macos-15
