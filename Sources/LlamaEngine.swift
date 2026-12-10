@@ -1,0 +1,325 @@
+import Foundation
+import UIKit
+
+/// llama.cpp 的 Swift 封装：加载模型、文本生成、带图生成（mtmd）
+final class LlamaEngine {
+
+    static let shared = LlamaEngine()
+
+    private var model: OpaquePointer?
+    private var ctx: OpaquePointer?
+    private var mtmd: OpaquePointer?
+    private var vocab: OpaquePointer?
+    private var sampler: OpaquePointer?
+
+    private var loadedKey: String = ""
+    private var nCtx: Int32 = 4096
+    private var nBatch: Int32 = 512
+    private var isVisionReady = false
+
+    private let queue = DispatchQueue(label: "deepsleep.llama", qos: .userInitiated)
+    private var cancelled = false
+
+    private init() {
+        llama_backend_init()
+    }
+
+    var isLoaded: Bool { ctx != nil }
+
+    // MARK: - 加载
+
+    func load(modelPath: String, mmprojPath: String?, contextLength: Int) throws {
+        let key = "\(modelPath)|\(mmprojPath ?? "-")|\(contextLength)"
+        if key == loadedKey, ctx != nil { return }
+
+        unload()
+
+        var mparams = llama_model_default_params()
+        mparams.use_mmap = true
+
+        guard let m = llama_model_load_from_file(modelPath, mparams) else {
+            throw EngineError.loadModel
+        }
+        model = m
+        vocab = llama_model_get_vocab(m)
+
+        var cparams = llama_context_default_params()
+        nCtx = Int32(max(1024, contextLength))
+        cparams.n_ctx = UInt32(nCtx)
+        nBatch = min(512, nCtx)
+        cparams.n_batch = UInt32(nBatch)
+        cparams.n_threads = Int32(max(2, ProcessInfo.processInfo.activeProcessorCount - 2))
+        cparams.n_threads_batch = cparams.n_threads
+        cparams.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_AUTO
+
+        guard let c = llama_init_from_model(m, cparams) else {
+            llama_model_free(m)
+            model = nil
+            throw EngineError.loadContext
+        }
+        ctx = c
+
+        // 视觉投影
+        if let mm = mmprojPath, FileManager.default.fileExists(atPath: mm) {
+            var tparams = mtmd_context_params_default()
+            tparams.use_gpu = true
+            tparams.print_timings = false
+            tparams.n_threads = cparams.n_threads
+            if let mctx = mtmd_init_from_file(mm, m, tparams) {
+                mtmd = mctx
+                isVisionReady = mtmd_support_vision(mctx)
+            }
+        }
+
+        sampler = makeSampler(temperature: 0.7, topP: 0.95, topK: 40)
+        loadedKey = key
+    }
+
+    func unload() {
+        if let s = sampler { llama_sampler_free(s); sampler = nil }
+        if let m = mtmd { mtmd_free(m); mtmd = nil }
+        if let c = ctx { llama_free(c); ctx = nil }
+        if let m = model { llama_model_free(m); model = nil }
+        vocab = nil
+        isVisionReady = false
+        loadedKey = ""
+    }
+
+    private func makeSampler(temperature: Double, topP: Double, topK: Int) -> OpaquePointer? {
+        let chain = llama_sampler_chain_init(llama_sampler_chain_default_params())
+        guard let chain else { return nil }
+        llama_sampler_chain_add(chain, llama_sampler_init_top_k(Int32(max(1, topK))))
+        llama_sampler_chain_add(chain, llama_sampler_init_top_p(Float(topP), 1))
+        llama_sampler_chain_add(chain, llama_sampler_init_temp(Float(max(0.01, temperature))))
+        llama_sampler_chain_add(chain, llama_sampler_init_dist(UInt32.random(in: 0...UInt32.max)))
+        return chain
+    }
+
+    // MARK: - 生成
+
+    struct GenOptions {
+        var temperature: Double = 0.7
+        var topP: Double = 0.95
+        var topK: Int = 40
+        var maxTokens: Int = 512
+        var systemPrompt: String = ""
+    }
+
+    /// 同步生成；回调都在后台线程，UI 层自行切主线程
+    func generate(history: [(role: String, content: String)],
+                  image: UIImage?,
+                  options: GenOptions,
+                  onDelta: @escaping (String) -> Void,
+                  onDone: @escaping (Result<Void, Error>) -> Void) {
+
+        cancelled = false
+        queue.async { [weak self] in
+            guard let self, let ctx = self.ctx, let model = self.model, let vocab = self.vocab else {
+                onDone(.failure(EngineError.notLoaded))
+                return
+            }
+
+            // 采样器按当前参数重建
+            if let old = self.sampler { llama_sampler_free(old) }
+            self.sampler = self.makeSampler(temperature: options.temperature,
+                                            topP: options.topP,
+                                            topK: options.topK)
+
+            let prompt = self.buildPrompt(history: history, system: options.systemPrompt,
+                                          withImage: image != nil)
+
+            var nPast: Int32 = 0
+
+            if let img = image, let mctx = self.mtmd, self.isVisionReady {
+                do {
+                    nPast = try self.evalVision(mctx: mctx, ctx: ctx, prompt: prompt, image: img)
+                } catch {
+                    onDone(.failure(error))
+                    return
+                }
+            } else {
+                let tokens = self.tokenize(prompt, addSpecial: true)
+                guard !tokens.isEmpty else {
+                    onDone(.failure(EngineError.tokenize))
+                    return
+                }
+                // 超长就砍掉前面（保留最近的对话）
+                var input = tokens
+                let budget = Int(self.nCtx) - options.maxTokens - 8
+                if input.count > budget {
+                    input = Array(input.suffix(max(64, budget)))
+                }
+                if !self.decode(tokens: input, ctx: ctx) {
+                    onDone(.failure(EngineError.decode))
+                    return
+                }
+            }
+
+            _ = nPast
+            var produced = 0
+            var pieceBuf = [CChar](repeating: 0, count: 256)
+
+            while produced < options.maxTokens && !self.cancelled {
+                guard let smp = self.sampler else { break }
+                let tok = llama_sampler_sample(smp, ctx, -1)
+                if llama_vocab_is_eog(vocab, tok) { break }
+
+                let n = llama_token_to_piece(vocab, tok, &pieceBuf, Int32(pieceBuf.count), 0, true)
+                if n > 0 {
+                    let s = String(decoding: pieceBuf[0..<Int(n)].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+                    if !s.isEmpty { onDelta(s) }
+                }
+
+                var next = tok
+                if !self.decode(tokens: [next], ctx: ctx) { break }
+                _ = next
+                produced += 1
+            }
+
+            onDone(.success(()))
+        }
+    }
+
+    func cancel() { cancelled = true }
+
+    // MARK: - 内部
+
+    private func tokenize(_ text: String, addSpecial: Bool) -> [llama_token] {
+        guard let vocab else { return [] }
+        let utf8 = Array(text.utf8)
+        var cap = Int32(utf8.count + 64)
+        var tokens = [llama_token](repeating: 0, count: Int(cap))
+        let n = llama_tokenize(vocab, utf8.map { CChar(bitPattern: $0) }, Int32(utf8.count),
+                               &tokens, cap, addSpecial, true)
+        if n < 0 {
+            cap = -n
+            tokens = [llama_token](repeating: 0, count: Int(cap))
+            let n2 = llama_tokenize(vocab, utf8.map { CChar(bitPattern: $0) }, Int32(utf8.count),
+                                    &tokens, cap, addSpecial, true)
+            if n2 < 0 { return [] }
+            return Array(tokens[0..<Int(n2)])
+        }
+        return Array(tokens[0..<Int(n)])
+    }
+
+    private func decode(tokens: [llama_token], ctx: OpaquePointer) -> Bool {
+        guard !tokens.isEmpty else { return true }
+        var buf = tokens
+        let batch = llama_batch_get_one(&buf, Int32(buf.count))
+        return llama_decode(ctx, batch) == 0
+    }
+
+    /// 用模型自带的 chat template 拼 prompt
+    private func buildPrompt(history: [(role: String, content: String)], system: String, withImage: Bool) -> String {
+        guard let model else { return "" }
+
+        var msgs: [(String, String)] = []
+        if !system.isEmpty { msgs.append(("system", system)) }
+        msgs.append(contentsOf: history.map { ($0.role, $0.content) })
+
+        var allocated: [UnsafeMutablePointer<CChar>?] = []
+        var chat: [llama_chat_message] = []
+        for (r, c) in msgs {
+            let rp = strdup(r)
+            let cp = strdup(c)
+            allocated.append(rp)
+            allocated.append(cp)
+            chat.append(llama_chat_message(role: rp, content: cp))
+        }
+        defer { allocated.forEach { free($0) } }
+
+        if let tmplPtr = llama_model_chat_template(model, nil) {
+            let tmpl = String(cString: tmplPtr)
+            var buf = [CChar](repeating: 0, count: 1 << 17)
+            let n = llama_chat_apply_template(tmpl, &chat, chat.count, true, &buf, Int32(buf.count))
+            if n > 0 && Int(n) <= buf.count {
+                return String(decoding: buf[0..<Int(n)].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            }
+        }
+
+        // 没有模板就退回 ChatML
+        var out = ""
+        for (r, c) in msgs {
+            out += "<|im_start|>\(r)\n\(c)<|im_end|>\n"
+        }
+        out += "<|im_start|>assistant\n"
+        return out
+    }
+
+    /// 走 mtmd：把图片编码进上下文，返回新的 n_past
+    private func evalVision(mctx: OpaquePointer, ctx: OpaquePointer, prompt: String, image: UIImage) throws -> Int32 {
+        guard let (w, h, rgb) = Self.rgbBytes(from: image) else {
+            throw EngineError.image
+        }
+
+        let marker = String(cString: mtmd_default_marker())
+        var text = prompt
+        if !text.contains(marker) {
+            if let r = text.range(of: "<|im_start|>assistant", options: .backwards) {
+                text.insert(contentsOf: marker + "\n", at: r.lowerBound)
+            } else {
+                text = marker + "\n" + text
+            }
+        }
+
+        guard let bitmap = mtmd_bitmap_init(UInt32(w), UInt32(h), rgb) else {
+            throw EngineError.image
+        }
+        defer { mtmd_bitmap_free(bitmap) }
+
+        guard let chunks = mtmd_input_chunks_init() else { throw EngineError.image }
+        defer { mtmd_input_chunks_free(chunks) }
+
+        var cText = Array(text.utf8).map { CChar(bitPattern: $0) }
+        var inputText = mtmd_input_text(text: nil, text_len: 0, add_special: true, parse_special: true)
+
+        let rc: Int32 = cText.withUnsafeMutableBufferPointer { buf -> Int32 in
+            inputText.text = UnsafePointer(buf.baseAddress)
+            inputText.text_len = buf.count
+            var bitmaps: [UnsafePointer<mtmd_bitmap>?] = [UnsafePointer(bitmap)]
+            return withUnsafePointer(to: &inputText) { tp in
+                mtmd_tokenize(mctx, chunks, tp, &bitmaps, 1)
+            }
+        }
+        if rc != 0 { throw EngineError.tokenize }
+
+        var newNPast: llama_pos = 0
+        let ev = mtmd_helper_eval_chunks(mctx, ctx, chunks, 0, 0, nBatch, true, &newNPast)
+        if ev != 0 { throw EngineError.decode }
+        return newNPast
+    }
+
+    /// UIImage → RGB24（不带 alpha）
+    static func rgbBytes(from image: UIImage, maxSide: CGFloat = 896) -> (Int, Int, [UInt8])? {
+        let size = image.size
+        guard size.width > 0, size.height > 0 else { return nil }
+        let scale = min(1, maxSide / max(size.width, size.height))
+        let w = max(1, Int(size.width * scale))
+        let h = max(1, Int(size.height * scale))
+
+        var data = [UInt8](repeating: 0, count: w * h * 3)
+        let cs = CGColorSpaceCreateDeviceRGB()
+        guard let cg = image.cgImage else { return nil }
+        guard let context = CGContext(data: &data, width: w, height: h, bitsPerComponent: 8,
+                                      bytesPerRow: w * 3, space: cs,
+                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return (w, h, data)
+    }
+
+    enum EngineError: LocalizedError {
+        case loadModel, loadContext, notLoaded, tokenize, decode, image
+
+        var errorDescription: String? {
+            switch self {
+            case .loadModel: return "模型加载失败，文件可能损坏"
+            case .loadContext: return "创建推理上下文失败，试试调小上下文长度"
+            case .notLoaded: return "还没有加载模型"
+            case .tokenize: return "文本分词失败"
+            case .decode: return "推理出错"
+            case .image: return "图片处理失败"
+            }
+        }
+    }
+}
