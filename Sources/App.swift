@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct DeepSleepApp: App {
+struct DeepSeekApp: App {
     @StateObject private var store = Store()
 
     var body: some Scene {
@@ -55,7 +55,7 @@ struct RootView: View {
                     .resizable()
                     .scaledToFit()
                     .frame(height: 20)
-                Text("deepsleep")
+                Text("DeepSeek")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(DS.blue)
                     .tracking(-0.3)

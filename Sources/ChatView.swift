@@ -49,7 +49,7 @@ struct ChatView: View {
                 .frame(width: 118)
                 .padding(.top, 54)
 
-            Text("我是 deepsleep，很高兴见到你！")
+            Text("我是 DeepSeek，很高兴见到你！")
                 .font(.system(size: 21, weight: .semibold))
                 .foregroundStyle(DS.ink)
                 .padding(.top, 14)
@@ -113,7 +113,7 @@ struct ChatView: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                TextField("给 deepsleep 发送消息", text: $input, axis: .vertical)
+                TextField("给 DeepSeek 发送消息", text: $input, axis: .vertical)
                     .focused($focused)
                     .lineLimit(1...5)
                     .font(.system(size: 15))

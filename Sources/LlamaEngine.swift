@@ -17,7 +17,7 @@ final class LlamaEngine {
     private var nBatch: Int32 = 512
     private var isVisionReady = false
 
-    private let queue = DispatchQueue(label: "deepsleep.llama", qos: .userInitiated)
+    private let queue = DispatchQueue(label: "deepseek.llama", qos: .userInitiated)
     private var cancelled = false
 
     private init() {

@@ -24,7 +24,7 @@ final class Store: ObservableObject {
 
     var supportDir: URL {
         let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("deepsleep", isDirectory: true)
+            .appendingPathComponent("deepseek", isDirectory: true)
         if !fm.fileExists(atPath: base.path) {
             try? fm.createDirectory(at: base, withIntermediateDirectories: true)
         }
