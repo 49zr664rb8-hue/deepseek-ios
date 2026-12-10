@@ -276,7 +276,7 @@ final class LlamaEngine {
         let rc: Int32 = cText.withUnsafeMutableBufferPointer { buf -> Int32 in
             inputText.text = UnsafePointer(buf.baseAddress)
             inputText.text_len = buf.count
-            var bitmaps: [UnsafePointer<mtmd_bitmap>?] = [UnsafePointer(bitmap)]
+            var bitmaps: [OpaquePointer?] = [bitmap]
             return withUnsafePointer(to: &inputText) { tp in
                 mtmd_tokenize(mctx, chunks, tp, &bitmaps, 1)
             }
