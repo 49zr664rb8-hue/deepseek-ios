@@ -38,6 +38,7 @@ targets:
         NSPhotoLibraryUsageDescription: 选择一张图片让模型识别
         NSCameraUsageDescription: 拍一张照片让模型识别
         NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
           NSAllowsLocalNetworking: true
     settings:
       base:

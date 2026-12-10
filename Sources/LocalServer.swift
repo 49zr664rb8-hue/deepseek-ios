@@ -10,7 +10,7 @@ final class LocalServer {
 
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "deepseek.server", qos: .userInitiated)
-    private var started = false
+    private(set) var started = false
 
     /// 上传的文件先放内存（识图用）
     private var files: [String: (name: String, mime: String, data: Data)] = [:]

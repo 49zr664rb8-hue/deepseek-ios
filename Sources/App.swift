@@ -4,6 +4,11 @@ import SwiftUI
 struct DeepSeekApp: App {
     @StateObject private var store = Store.shared
 
+    init() {
+        // 服务必须在 WebView 加载之前起来，否则首屏直接连不上
+        LocalServer.shared.start()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -16,14 +21,21 @@ struct DeepSeekApp: App {
 struct RootView: View {
     @EnvironmentObject var store: Store
     @State private var showModels = false
+    @State private var loadError: String?
+    @State private var reloadToken = UUID()
 
     var body: some View {
-        Group {
+        ZStack {
             if store.isReady(store.selectedSpec) {
-                WebChatView(onOpenModels: { showModels = true })
+                WebChatView(onOpenModels: { showModels = true }, loadError: $loadError)
+                    .id(reloadToken)
                     .ignoresSafeArea(.keyboard)
             } else {
                 SetupView()
+            }
+
+            if let loadError {
+                errorCard(loadError)
             }
         }
         .onAppear {
@@ -35,6 +47,37 @@ struct RootView: View {
         .sheet(isPresented: $showModels) {
             ModelSheet().environmentObject(store)
         }
+    }
+
+    private func errorCard(_ text: String) -> some View {
+        VStack(spacing: 14) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 26))
+                .foregroundStyle(Color(hex: 0xD14343))
+
+            Text("页面加载失败")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(DS.ink)
+
+            Text(text)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundStyle(DS.ink2)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 8)
+
+            Text(LocalServer.shared.started ? "本地服务已启动（端口 \(LocalServer.port)）" : "本地服务没起来")
+                .font(.system(size: 11))
+                .foregroundStyle(DS.ink3)
+
+            Button("重试") {
+                loadError = nil
+                reloadToken = UUID()
+            }
+            .buttonStyle(GlassButtonStyle(prominent: true))
+        }
+        .padding(24)
+        .frame(maxWidth: 300)
+        .glass(radius: 20)
     }
 }
 
