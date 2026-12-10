@@ -1,35 +1,59 @@
 # DeepSeek 本地版 · iOS
 
-桌面版 DeepSeek 本地版的手机移植——**模型和推理全在 App 里**，不连任何服务器。
+把桌面版 DeepSeek 本地版搬到手机上——**模型和推理全在 App 里**，不连任何服务器。
 
-iOS 不允许 App 起本地服务，所以这里把 llama.cpp 直接编进 App，GGUF 权重下载到沙盒，推理全在手机上完成。
+## 结构
+
+```
+DeepSeek.app
+├── 原生壳（SwiftUI）
+│   ├── 首屏：模型下载（网页里没有这块，只能原生做）
+│   └── WKWebView：全屏加载内置的 chat demo，没有地址栏
+├── Web/：官方 chat demo 原样打包（151 个静态文件）
+└── 本地服务 127.0.0.1:8788
+    ├── 静态文件 → Web/ 目录
+    ├── /anthropic/v1/models  → 模型列表
+    ├── /anthropic/v1/files   → 图片上传（内存里）
+    └── /anthropic/v1/messages → llama.cpp 流式返回 SSE
+```
+
+界面就是 chat demo 本身，不是重写的。原生只负责三件事：下载模型、起本地服务、跑推理。
 
 ## 两个内置模型
 
 | 模型 | 体积 | 能力 |
 |---|---|---|
-| DeepSeek R1 1.5B (Q4_K_M) | ~1.1 GB | 纯文本，会吐思考过程 |
-| Qwen3-VL 2B (Q4_K_M + mmproj) | ~1.3 GB | 带识图，能看图回答问题 |
+| DeepSeek R1 1.5B (Q4_K_M) | ~1.1 GB | 纯文本，会思考 |
+| Qwen3-VL 2B (Q4_K_M + mmproj) | ~1.3 GB | 带识图 |
 
-设置里点一下切换，切换时自动卸载旧模型、加载新的。
+设置 → 数据管理 → 模型，点一下切换；也可以点下面的小字填自己的 GGUF 地址。
 
-也可以填自己的 GGUF 直链（设置最下面那行小字），带 mmproj 的就能识图。
+## 关键实现
 
-## 界面
+**流式**：模型输出是纯文本，要转成 Anthropic 的 SSE 事件：
 
-照 chat demo 的版式做的，容器换成液态玻璃：
+```
+message_start
+content_block_start(thinking) → thinking_delta × N → stop
+content_block_start(text)     → text_delta × N     → stop
+message_delta(end_turn) → message_stop
+```
 
-- 白底 + 极淡的蓝光缓慢流动
-- 顶栏：汉堡菜单 / 鲸鱼 + DeepSeek / 设置
-- 欢迎页：鲸鱼 +「我是 DeepSeek，很高兴见到你！」+ 2×2 建议卡片
-- 用户消息浅蓝气泡，助手消息无气泡、正文铺满
-- 输入框：圆角玻璃卡片，左下「深度思考」，右下图片 + 发送
+` thinking` 标签用状态机识别，不完整的标签先缓存，不会截断成乱码。
+
+**ATS**：`NSAllowsLocalNetworking` 放行 `http://127.0.0.1`，否则 iOS 直接拦掉。
+
+**兼容**：老内核缺 `toReversed` 等数组方法，`native.js` 里补了 polyfill。
 
 ## 构建
 
-推送到 main 自动触发，也可以手动 `workflow_dispatch`。
+推送到 main 自动触发（GitHub Actions，macOS runner）：
 
-产物是**未签名 ipa**，用 Sideloadly / AltStore / TrollStore 自己签一下就能装。
+1. 把 llama.cpp `v1.1.1` 编成 `llama.xcframework`（带 mtmd，有缓存）
+2. XcodeGen 生成工程 → `xcodebuild`
+3. 打包成**未签名 ipa**
+
+产物在 Actions 的 Artifacts 里，用 Sideloadly / AltStore 自己签一下就能装。
 
 > 为什么不签名：签名要你的证书，放 CI 里不安全。未签名 ipa 交给本地工具签，效果一样。
 
@@ -42,8 +66,15 @@ xcodegen generate
 open deepseek.xcodeproj
 ```
 
+只想看界面（不编译）：
+
+```bash
+python scripts/preview-server.py   # 起一个模拟后端，浏览器打开 127.0.0.1:8788
+```
+
 ## 说明
 
 - 第一次用要联网下载模型，之后完全离线
 - 推理速度看机型，A15 以上跑 1.5B 大概 8–15 token/s
 - 上下文默认 4096，再大容易吃内存
+- 联网搜索去掉了：本地模式没有网络能力，模型也不支持工具调用
