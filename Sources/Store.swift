@@ -109,15 +109,20 @@ final class Store: ObservableObject {
         saveSessions()
 
         let spec = selectedSpec
-        guard let modelURL = modelURL(for: spec),
-              let loaded = tryLoadIfNeeded(spec: spec, modelURL: modelURL) else {
+        guard let modelURL = modelURL(for: spec) else {
             updateMessage(assistantID) { m in
                 m.isStreaming = false
-                m.error = engineError ?? "模型还没下载好"
+                m.error = "模型还没下载好，先去设置里下载"
             }
             return
         }
-        _ = loaded
+        if !tryLoadIfNeeded(spec: spec, modelURL: modelURL) {
+            updateMessage(assistantID) { m in
+                m.isStreaming = false
+                m.error = engineError ?? "模型加载失败"
+            }
+            return
+        }
 
         // 组装历史（不含刚插入的占位助手消息）
         var history: [(String, String)] = []
