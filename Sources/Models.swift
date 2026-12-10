@@ -40,8 +40,8 @@ struct ModelSpec: Identifiable, Codable, Hashable {
             id: "qwen3vl-2b",
             name: "Qwen3-VL 2B",
             subtitle: "Q4_K_M · 带识图 · 会思考",
-            ggufURL: "https://huggingface.co/ggml-org/Qwen3-VL-2B-Instruct-GGUF/resolve/main/Qwen3VL-2B-Instruct-Q4_K_M.gguf",
-            mmprojURL: "https://huggingface.co/ggml-org/Qwen3-VL-2B-Instruct-GGUF/resolve/main/mmproj-Qwen3VL-2B-Instruct-F16.gguf",
+            ggufURL: "https://huggingface.co/unsloth/Qwen3-VL-2B-Instruct-GGUF/resolve/main/Qwen3-VL-2B-Instruct-Q4_K_M.gguf",
+            mmprojURL: "https://huggingface.co/ggml-org/Qwen3-VL-2B-Instruct-GGUF/resolve/main/mmproj-Qwen3-VL-2B-Instruct-Q8_0.gguf",
             approxBytes: 1_300_000_000,
             reasoning: true
         )

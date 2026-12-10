@@ -117,9 +117,24 @@ final class Store: ObservableObject {
         guard !downloading.contains(spec.id) else { return }
         downloading.insert(spec.id)
         downloadProgress[spec.id] = 0
+        engineError = nil
 
         let urls = [spec.ggufURL] + (spec.mmprojURL.map { [$0] } ?? [])
         downloadSequential(urls: urls, index: 0, specID: spec.id, total: urls.count)
+    }
+
+    /// 同一个文件先试国内镜像，再试官方地址
+    static func candidates(for urlString: String) -> [String] {
+        guard var comps = URLComponents(string: urlString), let host = comps.host else {
+            return [urlString]
+        }
+        var list: [String] = []
+        if host != "hf-mirror.com" {
+            comps.host = "hf-mirror.com"
+            if let m = comps.url?.absoluteString { list.append(m) }
+        }
+        list.append(urlString)
+        return list
     }
 
     private func downloadSequential(urls: [String], index: Int, specID: String, total: Int) {
@@ -127,11 +142,6 @@ final class Store: ObservableObject {
             downloading.remove(specID)
             downloadProgress[specID] = 1
             loadSelectedModel()
-            return
-        }
-        guard let url = URL(string: urls[index]) else {
-            downloading.remove(specID)
-            engineError = "下载地址无效"
             return
         }
         let name = ModelSpec.fileName(from: urls[index])
@@ -142,24 +152,46 @@ final class Store: ObservableObject {
             return
         }
 
+        downloadFrom(candidates: Self.candidates(for: urls[index]),
+                     attempt: 0, dest: dest, specID: specID,
+                     index: index, total: total, urls: urls)
+    }
+
+    private func downloadFrom(candidates: [String], attempt: Int, dest: URL,
+                              specID: String, index: Int, total: Int, urls: [String]) {
+        guard attempt < candidates.count else {
+            downloading.remove(specID)
+            engineError = "下载失败：镜像和官方地址都连不上。检查网络，或换 WiFi 再试。"
+            return
+        }
+        guard let url = URL(string: candidates[attempt]) else {
+            downloadFrom(candidates: candidates, attempt: attempt + 1, dest: dest,
+                         specID: specID, index: index, total: total, urls: urls)
+            return
+        }
+
         let task = URLSession.shared.downloadTask(with: url) { [weak self] tmp, _, err in
             guard let self else { return }
-            Task { @MainActor in
-                if let tmp, err == nil {
-                    try? self.fm.moveItem(at: tmp, to: dest)
+            if let tmp, err == nil {
+                try? self.fm.moveItem(at: tmp, to: dest)
+                Task { @MainActor in
                     self.downloadSequential(urls: urls, index: index + 1, specID: specID, total: total)
-                } else {
-                    self.downloading.remove(specID)
-                    self.engineError = "下载失败：\(err?.localizedDescription ?? "网络错误")"
                 }
+            } else {
+                let ns = err as NSError?
+                let reason = ns.map { "\($0.code)" } ?? "?"
+                Task { @MainActor in
+                    self.engineError = "地址 \(attempt + 1) 失败（错误码 \(reason)），换下一个"
+                }
+                self.downloadFrom(candidates: candidates, attempt: attempt + 1, dest: dest,
+                                  specID: specID, index: index, total: total, urls: urls)
             }
         }
 
         let observation = task.progress.observe(\.fractionCompleted) { [weak self] p, _ in
             Task { @MainActor in
                 guard let self else { return }
-                let part = (Double(index) + p.fractionCompleted) / Double(total)
-                self.downloadProgress[specID] = part
+                self.downloadProgress[specID] = (Double(index) + p.fractionCompleted) / Double(total)
             }
         }
         bag.insert(AnyCancellable { observation.invalidate() })
