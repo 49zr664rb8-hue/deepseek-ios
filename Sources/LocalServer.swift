@@ -302,14 +302,33 @@ final class LocalServer {
                         let type = b["type"] as? String ?? ""
                         if type == "text", let t = b["text"] as? String {
                             textParts.append(t)
-                        } else if type == "image" || type == "document" {
-                            if let src = b["source"] as? [String: Any],
-                               let fid = src["file_id"] as? String {
+                        } else if type == "image" || type == "document" || type == "file" {
+                            guard let src = b["source"] as? [String: Any] else { continue }
+
+                            var blob: Data?
+                            var mime = (src["media_type"] as? String) ?? ""
+                            var name = "附件"
+
+                            if let fid = src["file_id"] as? String {
                                 self.filesLock.lock()
                                 let f = self.files[fid]
                                 self.filesLock.unlock()
-                                if let f, f.mime.hasPrefix("image/") {
-                                    image = UIImage(data: f.data)
+                                if let f {
+                                    blob = f.data
+                                    mime = f.mime
+                                    name = f.name
+                                }
+                            } else if let b64 = src["data"] as? String {
+                                blob = Data(base64Encoded: b64)
+                            }
+
+                            if let blob {
+                                if mime.hasPrefix("image/") {
+                                    image = UIImage(data: blob)
+                                } else if let text = String(data: blob, encoding: .utf8) {
+                                    // 文本/代码文件直接塞进上下文
+                                    let clipped = String(text.prefix(12000))
+                                    textParts.append("\n\n【附件 \(name)】\n```\n\(clipped)\n```")
                                 }
                             }
                         }

@@ -153,6 +153,11 @@ final class LlamaEngine {
 
             var nPast: llama_pos = 0
 
+            if image != nil && (self.mtmd == nil || !self.isVisionReady) {
+                onDone(.failure(EngineError.detail("当前模型不支持识图\n请到 设置 → 模型 切换到 Qwen3-VL 2B")))
+                return
+            }
+
             if let img = image, let mctx = self.mtmd, self.isVisionReady {
                 do {
                     nPast = try self.evalVision(mctx: mctx, ctx: ctx, prompt: prompt, image: img)
@@ -320,7 +325,7 @@ final class LlamaEngine {
     /// 走 mtmd：把图片编码进上下文，返回新的 n_past
     private func evalVision(mctx: OpaquePointer, ctx: OpaquePointer, prompt: String, image: UIImage) throws -> llama_pos {
         guard let (w, h, rgb) = Self.rgbBytes(from: image) else {
-            throw EngineError.image
+            throw EngineError.detail("图片解码失败：尺寸 \(Int(image.size.width))×\(Int(image.size.height))")
         }
 
         let marker = String(cString: mtmd_default_marker())
@@ -334,7 +339,7 @@ final class LlamaEngine {
         }
 
         guard let bitmap = mtmd_bitmap_init(UInt32(w), UInt32(h), rgb) else {
-            throw EngineError.image
+            throw EngineError.detail("位图创建失败：\(w)×\(h)")
         }
         defer { mtmd_bitmap_free(bitmap) }
 
@@ -360,23 +365,35 @@ final class LlamaEngine {
         return llama_pos(newNPast)
     }
 
-    /// UIImage → RGB24（不带 alpha）
+    /// UIImage → RGB24（先用 RGBA 画，再剥掉 alpha，兼容性最好）
     static func rgbBytes(from image: UIImage, maxSide: CGFloat = 896) -> (Int, Int, [UInt8])? {
-        let size = image.size
-        guard size.width > 0, size.height > 0 else { return nil }
-        let scale = min(1, maxSide / max(size.width, size.height))
-        let w = max(1, Int(size.width * scale))
-        let h = max(1, Int(size.height * scale))
+        var cg = image.cgImage
+        if cg == nil, let ci = image.ciImage {
+            cg = CIContext().createCGImage(ci, from: ci.extent)
+        }
+        guard let src = cg, src.width > 0, src.height > 0 else { return nil }
 
-        var data = [UInt8](repeating: 0, count: w * h * 3)
-        let cs = CGColorSpaceCreateDeviceRGB()
-        guard let cg = image.cgImage else { return nil }
-        guard let context = CGContext(data: &data, width: w, height: h, bitsPerComponent: 8,
-                                      bytesPerRow: w * 3, space: cs,
-                                      bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return nil }
-        context.interpolationQuality = .high
-        context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
-        return (w, h, data)
+        let longSide = CGFloat(max(src.width, src.height))
+        let scale = min(1, maxSide / longSide)
+        let w = max(1, Int(CGFloat(src.width) * scale))
+        let h = max(1, Int(CGFloat(src.height) * scale))
+
+        var rgba = [UInt8](repeating: 0, count: w * h * 4)
+        guard let ctx = CGContext(data: &rgba, width: w, height: h, bitsPerComponent: 8,
+                                  bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else {
+            return nil
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(src, in: CGRect(x: 0, y: 0, width: w, height: h))
+
+        var rgb = [UInt8](repeating: 0, count: w * h * 3)
+        for i in 0..<(w * h) {
+            rgb[i * 3]     = rgba[i * 4]
+            rgb[i * 3 + 1] = rgba[i * 4 + 1]
+            rgb[i * 3 + 2] = rgba[i * 4 + 2]
+        }
+        return (w, h, rgb)
     }
 
     /// 增量 UTF-8 解码：一个汉字可能跨 token，半个字先缓存住
