@@ -68,7 +68,10 @@ final class TTSService {
     private func pickVoice(for text: String, hint: String?) -> AVSpeechSynthesisVoice? {
         let hasCJK = text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
         let lang = hasCJK ? "zh-CN" : "en-US"
-        return AVSpeechSynthesisVoice(language: lang)
-            ?? AVSpeechSynthesisVoice(language: "zh-CN")
+        if let v = AVSpeechSynthesisVoice(language: lang) { return v }
+        if let v = AVSpeechSynthesisVoice(language: "zh-CN") { return v }
+        if let v = AVSpeechSynthesisVoice(language: "en-US") { return v }
+        // 最后兜底：系统当前语言
+        return AVSpeechSynthesisVoice(language: Locale.current.identifier)
     }
 }

@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 @main
 struct DeepSeekApp: App {
@@ -7,6 +8,15 @@ struct DeepSeekApp: App {
     init() {
         // 服务必须在 WebView 加载之前起来，否则首屏直接连不上
         LocalServer.shared.start()
+
+        // 让网页音频不受静音开关影响（朗读、语音提示）
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
+            try session.setActive(true)
+        } catch {
+            print("audio session: \(error)")
+        }
     }
 
     var body: some Scene {

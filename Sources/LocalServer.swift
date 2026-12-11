@@ -214,7 +214,7 @@ final class LocalServer {
         }
         let pcm = TTSService.shared.pcm(text, voiceID: obj["voice_id"] as? String)
         guard !pcm.isEmpty else {
-            respondJSON(conn, ["error": "tts failed"])
+            respondText(conn, 500, "tts failed")
             return
         }
 

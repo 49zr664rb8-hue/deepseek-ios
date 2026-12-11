@@ -163,7 +163,18 @@
     });
   }
 
+  function renameVoiceOption() {
+    // 音色下拉里的「无」选项，本地模式用系统默认音色
+    [].slice.call(document.querySelectorAll('option,span,div,li')).forEach(function (el) {
+      if (el.childElementCount !== 0) return;
+      if ((el.textContent || '').trim() === '未找到系统语音') {
+        el.textContent = '系统默认语音';
+      }
+    });
+  }
+
   function tidy() {
+    renameVoiceOption();
     hideProviderBlock();
     renderModels(false);
 
