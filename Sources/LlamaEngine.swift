@@ -166,18 +166,25 @@ final class LlamaEngine {
                     return
                 }
             } else {
-                let tokens = self.tokenize(prompt, addSpecial: true)
-                guard !tokens.isEmpty else {
+                let realCtx = Int(self.actualNCtx > 0 ? self.actualNCtx : self.nCtx)
+                // 给回复留空间，别让 prompt 把上下文吃光
+                let reserve = max(512, min(options.maxTokens, realCtx / 2))
+                let budget = max(64, realCtx - reserve - 8)
+
+                // 超长就整条丢弃最早的消息，保证模板结构完整
+                var trimmed = history
+                var input = self.tokenize(prompt, addSpecial: true)
+                while input.count > budget && trimmed.count > 1 {
+                    trimmed.removeFirst()
+                    let p2 = self.buildPrompt(history: trimmed, system: options.systemPrompt, withImage: false)
+                    input = self.tokenize(p2, addSpecial: true)
+                }
+                if input.count > budget {
+                    input = Array(input.suffix(budget))   // 单条就超了，只能硬切
+                }
+                guard !input.isEmpty else {
                     onDone(.failure(EngineError.tokenize))
                     return
-                }
-                // 超长就砍掉前面（保留最近的对话）
-                // 注意：要用「实际」上下文长度，不是请求的
-                let realCtx = Int(self.actualNCtx > 0 ? self.actualNCtx : self.nCtx)
-                var input = tokens
-                let budget = max(64, realCtx - options.maxTokens - 8)
-                if input.count > budget {
-                    input = Array(input.suffix(budget))
                 }
 
                 self.lastPromptTokens = input.count
@@ -200,10 +207,12 @@ final class LlamaEngine {
             }
 
             var produced = 0
+            let roomLeft = max(64, Int(self.actualNCtx > 0 ? self.actualNCtx : self.nCtx) - self.lastPromptTokens - 8)
+            let maxNew = min(options.maxTokens, roomLeft)
             var pieceBuf = [CChar](repeating: 0, count: 256)
             var utf8 = UTF8Stream()
 
-            while produced < options.maxTokens && !self.cancelled {
+            while produced < maxNew && !self.cancelled {
                 guard let smp = self.sampler else { break }
                 let tok = llama_sampler_sample(smp, ctx, -1)
                 if llama_vocab_is_eog(vocab, tok) { break }

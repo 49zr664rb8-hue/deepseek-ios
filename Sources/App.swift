@@ -115,6 +115,31 @@ struct ModelSheet: View {
                         card(spec)
                     }
 
+                    // 上下文长度：老机型建议 2048
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("上下文长度")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(DS.ink3)
+
+                        Picker("", selection: $store.settings.contextLength) {
+                            Text("2048").tag(2048)
+                            Text("4096").tag(4096)
+                            Text("8192").tag(8192)
+                            Text("16384").tag(16384)
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: store.settings.contextLength) { _, _ in
+                            store.saveSettings()
+                            store.loadSelectedModel()
+                        }
+
+                        Text("越大越能记住长对话，也越吃内存。3–4 GB 内存的机型建议 2048。")
+                            .font(.system(size: 11))
+                            .foregroundStyle(DS.ink3)
+                    }
+                    .padding(14)
+                    .glass(radius: 16)
+
                     Button {
                         showCustom = true
                     } label: {

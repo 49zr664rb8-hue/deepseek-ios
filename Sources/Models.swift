@@ -98,7 +98,7 @@ struct AppSettings: Codable, Equatable {
     var temperature: Double = 0.7
     var topP: Double = 0.95
     var topK: Int = 40
-    var contextLength: Int = 4096
+    var contextLength: Int = 8192
     var systemPrompt: String = "你是一个运行在手机本地的 AI 助手。回答简洁、直接，不要啰嗦。"
     /// 自定义模型地址（留空用内置）
     var customGGUF: String = ""

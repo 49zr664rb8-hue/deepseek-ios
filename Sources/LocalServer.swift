@@ -402,7 +402,7 @@ final class LocalServer {
         opts.temperature = Store.shared.settings.temperature
         opts.topP = Store.shared.settings.topP
         opts.topK = Store.shared.settings.topK
-        opts.maxTokens = 1024
+        opts.maxTokens = 4096
         opts.systemPrompt = system.isEmpty ? Store.shared.settings.systemPrompt : system
 
         sendSSEHead(conn)
