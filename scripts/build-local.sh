@@ -6,7 +6,7 @@
 
 set -euo pipefail
 
-REPO="49zr664rb8-hue/deepseek-ios"
+REPO="49zr664rb8-hue/seekseek-ios"
 ARTIFACT_ID="${ARTIFACT_ID:-16386648269}"
 TOKEN="${GH_TOKEN:-}"
 
@@ -29,7 +29,7 @@ say "2/6 准备代码"
 if [ -f project.yml ] && [ -d Sources ]; then
   ROOT="$(pwd)"
 else
-  ROOT="${TMPDIR:-/tmp}/deepseek-ios-build"
+  ROOT="${TMPDIR:-/tmp}/seekseek-ios-build"
   rm -rf "$ROOT"
   git clone --depth 1 "https://github.com/${REPO}.git" "$ROOT"
 fi
