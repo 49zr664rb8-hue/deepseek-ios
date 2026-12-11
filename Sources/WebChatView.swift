@@ -9,16 +9,16 @@ struct WebChatView: UIViewRepresentable {
     @Binding var loadError: String?
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onOpenModels: onOpenModels, loadError: $loadError)
+        Coordinator(onModelAction: onModelAction, loadError: $loadError)
     }
 
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-        private let onOpenModels: () -> Void
+        private let onModelAction: (String, String?) -> Void
         private let loadError: Binding<String?>
         private var retried = false
 
-        init(onOpenModels: @escaping () -> Void, loadError: Binding<String?>) {
-            self.onOpenModels = onOpenModels
+        init(onModelAction: @escaping (String, String?) -> Void, loadError: Binding<String?>) {
+            self.onModelAction = onModelAction
             self.loadError = loadError
         }
 
