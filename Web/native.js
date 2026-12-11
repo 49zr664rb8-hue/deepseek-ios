@@ -54,6 +54,14 @@
     return false;
   }
 
+  // 原生切换成功后调这个，网页再更新勾选
+  window.__dsSetModel = function (id) {
+    try { localStorage.setItem('ds:model', id); } catch (e) {}
+    var old = document.getElementById('ds-model-section');
+    if (old) old.remove();
+    renderModels(true);
+  };
+
   function currentModel() {
     try { return localStorage.getItem('ds:model') || 'r1-1.5b'; } catch (e) { return 'r1-1.5b'; }
   }
@@ -92,9 +100,8 @@
       row.appendChild(dot);
       row.appendChild(txt);
       row.onclick = function () {
-        try { localStorage.setItem('ds:model', m.id); } catch (e) {}
+        // 先不改勾选，等原生确认真的切过去了再改
         native('select', { id: m.id });
-        renderModels(true);
       };
       wrap.appendChild(row);
     });

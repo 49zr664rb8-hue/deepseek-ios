@@ -37,7 +37,7 @@ struct RootView: View {
     var body: some View {
         ZStack {
             if store.isReady(store.activeSpec) {
-                WebChatView(onOpenModels: { showModels = true }, loadError: $loadError)
+                WebChatView(onModelAction: handleModelAction, loadError: $loadError)
                     .id(reloadToken)
                     .ignoresSafeArea(.keyboard)
             } else {
@@ -56,6 +56,28 @@ struct RootView: View {
         }
         .sheet(isPresented: $showModels) {
             ModelSheet().environmentObject(store)
+        }
+    }
+
+    /// 网页里点了模型之后的处理：能不能切，由原生说了算
+    private func handleModelAction(_ action: String, _ id: String?) {
+        switch action {
+        case "select":
+            guard let id, let spec = store.allSpecs.first(where: { $0.id == id }) else { return }
+            if store.isReady(spec) {
+                store.settings.selectedModelID = id
+                store.saveSettings()
+                store.loadSelectedModel()
+                WebBridge.shared.syncModel(id)
+            } else {
+                // 没下载就不切，只开始下载；勾选状态退回真实值
+                store.download(spec)
+                WebBridge.shared.syncModel(store.activeSpec.id)
+            }
+        case "custom":
+            showModels = true
+        default:
+            showModels = true
         }
     }
 
