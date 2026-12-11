@@ -1,32 +1,39 @@
-# DeepSeek 本地版 · iOS
+# SeekSeek · iOS
 
-把桌面版 DeepSeek 本地版搬到手机上——**模型和推理全在 App 里**，不连任何服务器。
+把 chat demo 装进一个壳里，模型和推理**全在手机上**，不连任何服务器。
+
+> 非官方项目，与 DeepSeek 官方无关。界面用的是公开的 chat demo 静态资源。
 
 ## 结构
 
 ```
-DeepSeek.app
+SeekSeek.app
 ├── 原生壳（SwiftUI）
 │   ├── 首屏：模型下载（网页里没有这块，只能原生做）
 │   └── WKWebView：全屏加载内置的 chat demo，没有地址栏
-├── Web/：官方 chat demo 原样打包（151 个静态文件）
+├── Web/：chat demo 静态资源（151 个文件）
 └── 本地服务 127.0.0.1:8788
     ├── 静态文件 → Web/ 目录
-    ├── /anthropic/v1/models  → 模型列表
-    ├── /anthropic/v1/files   → 图片上传（内存里）
-    └── /anthropic/v1/messages → llama.cpp 流式返回 SSE
+    ├── /anthropic/v1/models   → 模型列表
+    ├── /anthropic/v1/files    → 附件上传（内存里）
+    ├── /anthropic/v1/messages → llama.cpp 流式返回 SSE
+    ├── /anthropic/v1/tts      → 系统语音合成，返回 24kHz PCM
+    └── /anthropic/v1/asr      → 系统语音识别，wav 转文字
 ```
 
-界面就是 chat demo 本身，不是重写的。原生只负责三件事：下载模型、起本地服务、跑推理。
+界面就是 chat demo 本身，不是重写的。原生负责：下载模型、起本地服务、跑推理、接系统语音。
 
-## 两个内置模型
+## 三个内置模型
 
-| 模型 | 体积 | 能力 |
-|---|---|---|
-| DeepSeek R1 1.5B (Q4_K_M) | ~1.1 GB | 纯文本，会思考 |
-| Qwen3-VL 2B (Q4_K_M + mmproj) | ~1.3 GB | 带识图 |
+| 模型 | 体积 | 适合 | 能力 |
+|---|---|---|---|
+| Qwen2.5 0.5B (Q4_K_M) | ~400 MB | iPhone 11/12/13，3–4 GB 内存 | 纯文本，快但简单 |
+| DeepSeek R1 1.5B (Q4_K_M) | ~1.1 GB | iPhone 14 及以上 | 纯文本，会思考，写代码更好 |
+| Qwen3-VL 2B (Q4_K_M + mmproj) | ~1.3 GB | 需要识图时 | 带识图 |
 
-设置 → 数据管理 → 模型，点一下切换；也可以点下面的小字填自己的 GGUF 地址。
+设置 → 数据管理 → 模型，点一下切换（**已下载的才切得过去**，没下载的点一下只开始下载）；也可以点下面的小字填自己的 GGUF 地址。
+
+上下文默认 8192，设置里可调 2048 / 4096 / 8192 / 16384。老机型内存紧，建议 2048。
 
 ## 关键实现
 
