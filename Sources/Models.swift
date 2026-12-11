@@ -37,6 +37,15 @@ struct ModelSpec: Identifiable, Codable, Hashable {
             reasoning: true
         ),
         ModelSpec(
+            id: "qwen2.5-0.5b",
+            name: "Qwen2.5 0.5B",
+            subtitle: "Q4_K_M · 轻量 · 老机型推荐",
+            ggufURL: "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
+            mmprojURL: nil,
+            approxBytes: 400_000_000,
+            reasoning: false
+        ),
+        ModelSpec(
             id: "qwen3vl-2b",
             name: "Qwen3-VL 2B",
             subtitle: "Q4_K_M · 带识图 · 会思考",

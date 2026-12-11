@@ -39,6 +39,7 @@
   } catch (e) {}
 
   var MODELS = [
+    { id: 'qwen2.5-0.5b', name: 'Qwen2.5 0.5B', desc: '轻量 · 老机型推荐 · 约 400 MB' },
     { id: 'r1-1.5b', name: 'DeepSeek R1 1.5B', desc: '纯文本 · 会思考 · 约 1.1 GB' },
     { id: 'qwen3vl-2b', name: 'Qwen3-VL 2B', desc: '带识图 · 会思考 · 约 1.3 GB' }
   ];
@@ -171,11 +172,7 @@
       el.style.display = 'none';
     });
 
-    // 语音输入会请求麦克风，WKWebView 里没有实现，直接去掉
-    // 朗读依赖 speechSynthesis，iOS 上没声音，也去掉
-    [].slice.call(document.querySelectorAll('[aria-label="语音输入"],[aria-label="朗读"],[aria-label="语音"]')).forEach(function (el) {
-      el.style.display = 'none';
-    });
+    // 语音输入和朗读都接系统能力（SFSpeechRecognizer / AVSpeechSynthesizer），入口保留
   }
 
   function start() {

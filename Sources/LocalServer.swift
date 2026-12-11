@@ -110,6 +110,14 @@ final class LocalServer {
     // MARK: - 路由
 
     private func route(_ req: Request, conn: NWConnection) {
+        if req.path.hasSuffix("/asr") {
+            handleASR(req, conn: conn)
+            return
+        }
+        if req.path.hasSuffix("/tts") {
+            handleTTS(req, conn: conn)
+            return
+        }
         if req.path.hasPrefix("/anthropic/v1/messages") {
             handleMessages(req, conn: conn)
         } else if req.path.hasPrefix("/anthropic/v1/models") {
@@ -194,6 +202,46 @@ final class LocalServer {
         conn.send(content: Data(head.utf8) + data, completion: .contentProcessed { _ in
             conn.cancel()
         })
+    }
+
+    // MARK: - 语音合成（系统 TTS）
+
+    private func handleTTS(_ req: Request, conn: NWConnection) {
+        guard let obj = try? JSONSerialization.jsonObject(with: req.body) as? [String: Any],
+              let text = obj["text"] as? String, !text.isEmpty else {
+            respondJSON(conn, ["error": "bad request"])
+            return
+        }
+        let pcm = TTSService.shared.pcm(text, voiceID: obj["voice_id"] as? String)
+        guard !pcm.isEmpty else {
+            respondJSON(conn, ["error": "tts failed"])
+            return
+        }
+
+        var head = "HTTP/1.1 200 OK\r\n"
+        head += "Content-Type: application/octet-stream\r\n"
+        head += "Content-Length: \(pcm.count)\r\n"
+        head += "Connection: close\r\n\r\n"
+        conn.send(content: Data(head.utf8) + pcm, completion: .contentProcessed { _ in
+            conn.cancel()
+        })
+    }
+
+    // MARK: - 语音识别（系统 ASR）
+
+    private func handleASR(_ req: Request, conn: NWConnection) {
+        let ct = req.headers["content-type"] ?? ""
+        var wav = Data()
+
+        if let boundary = Self.boundary(from: ct),
+           let part = Self.multipartFile(req.body, boundary: boundary) {
+            wav = part.data
+        } else {
+            wav = req.body
+        }
+
+        let text = ASRService.shared.transcribe(wav: wav) ?? ""
+        respondJSON(conn, ["text": text])
     }
 
     // MARK: - 上传文件
