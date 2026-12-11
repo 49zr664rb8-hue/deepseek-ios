@@ -3,7 +3,11 @@ name: build-ios
 on:
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 env:
   LLAMA_TAG: v1.1.1
@@ -77,11 +81,21 @@ jobs:
           set -e
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/DeepSeek.app Payload/
-          zip -qry DeepSeek-unsigned.ipa Payload
-          ls -lh DeepSeek-unsigned.ipa
+          zip -qry SeekSeek-unsigned.ipa Payload
+          ls -lh SeekSeek-unsigned.ipa
 
       - name: 上传 ipa
         uses: actions/upload-artifact@v4
         with:
-          name: deepseek-ipa
-          path: DeepSeek-unsigned.ipa
+          name: seekseek-ipa
+          path: SeekSeek-unsigned.ipa
+
+      - name: 打 tag 时自动发 Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: SeekSeek-unsigned.ipa
+          name: SeekSeek ${{ github.ref_name }}
+          body: |
+            未签名 ipa，用 Sideloadly / AltStore 自己签（免费 Apple ID 即可）。
+            首次打开先下载模型，之后完全离线。

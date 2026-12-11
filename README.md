@@ -4,6 +4,18 @@
 
 > 非官方项目，与 DeepSeek 官方无关。界面用的是公开的 chat demo 静态资源。
 
+## 下载
+
+**[点这里下载 SeekSeek-unsigned.ipa](https://github.com/49zr664rb8-hue/seekseek-ios/releases/latest)**
+
+不用编译，不用装 Xcode。下载后：
+
+1. 电脑装 [Sideloadly](https://sideloadly.io)，数据线连手机
+2. 把 ipa 拖进去，填自己的 Apple ID，点 Start
+3. 手机上「设置 → 通用 → VPN与设备管理」信任一下
+
+免费 Apple ID 签的证书 7 天有效，到期重新签一次就行。
+
 ## 结构
 
 ```
